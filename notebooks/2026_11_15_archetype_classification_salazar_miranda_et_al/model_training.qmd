@@ -1,0 +1,101 @@
+---
+title: Missing middle housing (model training)
+jupyter: imageable-labeling-platform
+date: 2026-11-15
+execute:
+    warning: false
+---
+In this notebook we train the typology classifier on the images of `data_preparation.qmd`. We trained it on Explorer, on one GPU, with `src/typology_training.py` and `src/train_typology_classifier.sbatch`. The run folder on Explorer is `/projects/sdpl_model_training/2026_11_15_archetype_classification_salazar_miranda_et_al`, and we copied its results to `data/training_runs/`. If the trained weights are not there, the cell below trains the classifier on this computer.
+
+The classifier is YOLO11m in its classification form, which starts from weights trained on ImageNet. It reads a whole image and gives a probability for each of the eight typologies.
+
+### Training the classifier
+
+```{python}
+from pathlib import Path
+import pandas as pd
+import matplotlib.pyplot as plt
+from ultralytics import YOLO
+from src.typology_training import (
+    train_typology_classifier,
+    PRETRAINED_MODEL,
+    EPOCHS,
+    IMAGE_SIZE,
+    BATCH_SIZE,
+    PATIENCE,
+    SEED,
+    RUN_NAME,
+)
+from src.training_images import TYPOLOGY_NAMES
+from src.typology_prediction import predict_typology_probabilities, most_probable_typology
+from src.figures import draw_row_shares
+
+EXPERIMENT_PATH = Path("/Users/legariapena.j/Documents/imageable-labeling-platform/notebooks/2026_11_15_archetype_classification_salazar_miranda_et_al")
+DATASET_PATH = EXPERIMENT_PATH/"data"/"typology_dataset"
+IMAGES_TABLE_PATH = EXPERIMENT_PATH/"data"/"typology_images.csv"
+RUNS_PATH = EXPERIMENT_PATH/"data"/"training_runs"
+RUN_PATH = RUNS_PATH/RUN_NAME
+BEST_WEIGHTS_PATH = RUN_PATH/"weights"/"best.pt"
+DEVICE = "mps"
+
+if not BEST_WEIGHTS_PATH.exists():
+    train_typology_classifier(DATASET_PATH, RUNS_PATH, device = DEVICE)
+
+pd.DataFrame({
+    "setting": ["pretrained model", "maximum epochs", "image size (pixels)", "batch size", "patience (epochs without improvement)", "seed"],
+    "value": [PRETRAINED_MODEL, EPOCHS, IMAGE_SIZE, BATCH_SIZE, PATIENCE, SEED],
+})
+```
+
+### How the training went
+
+The training loss falls when the classifier fits the training images. The validation accuracy is the share of the validation images whose most probable typology is the typology of the label. Ultralytics scores each epoch with the mean of this accuracy and the top-5 accuracy, stops when the score does not improve for 15 epochs, and keeps the weights of the best epoch.
+
+```{python}
+results = pd.read_csv(RUN_PATH/"results.csv")
+results.columns = results.columns.str.strip()
+epoch_score = (results["metrics/accuracy_top1"] + results["metrics/accuracy_top5"])/2
+best_epoch = results.loc[epoch_score.idxmax()]
+
+figure, (loss_axis, accuracy_axis) = plt.subplots(1, 2, figsize = (11, 4))
+loss_axis.plot(results["epoch"], results["train/loss"], label = "training images")
+loss_axis.plot(results["epoch"], results["val/loss"], label = "validation images")
+loss_axis.set_xlabel("Epoch")
+loss_axis.set_ylabel("Loss")
+loss_axis.legend(frameon = False)
+accuracy_axis.plot(results["epoch"], 100*results["metrics/accuracy_top1"])
+accuracy_axis.axvline(best_epoch["epoch"], color = "grey", linestyle = "--", linewidth = 0.8)
+accuracy_axis.set_xlabel("Epoch")
+accuracy_axis.set_ylabel("Validation accuracy (%)")
+for axis in (loss_axis, accuracy_axis):
+    axis.spines[["top", "right"]].set_visible(False)
+plt.tight_layout()
+plt.show()
+
+print(f"The best epoch is epoch {int(best_epoch['epoch'])}, with a validation accuracy of {100*best_epoch['metrics/accuracy_top1']:.1f} %.")
+```
+
+### Confusions on the validation images
+
+Each row is the typology of the label, and each column the typology that the classifier with the weights of the best epoch predicted, as a share of the row.
+
+```{python}
+images = pd.read_csv(IMAGES_TABLE_PATH)
+validation_images = images[images["split"] == "val"].reset_index(drop = True)
+validation_paths = [DATASET_PATH/"val"/typology/f"{panoid}_{heading}.jpg" for panoid, heading, typology in zip(validation_images["panoid"], validation_images["heading"], validation_images["typology"])]
+
+model = YOLO(BEST_WEIGHTS_PATH)
+validation_probabilities = predict_typology_probabilities(model, validation_paths, DEVICE)
+validation_images["predicted_typology"] = most_probable_typology(validation_probabilities)
+
+counts = pd.crosstab(
+    validation_images["typology"].map(TYPOLOGY_NAMES),
+    validation_images["predicted_typology"].map(TYPOLOGY_NAMES),
+).reindex(index = TYPOLOGY_NAMES.values(), columns = TYPOLOGY_NAMES.values(), fill_value = 0)
+
+figure, axis = plt.subplots(figsize = (7, 5.5))
+draw_row_shares(counts, axis, row_label = "Typology of the label", column_label = "Typology of the classifier")
+plt.show()
+```
+
+The labels of these validation images come from the detector of the paper, not from a person. The test against the labels of the research assistant is in `model_test.qmd`.

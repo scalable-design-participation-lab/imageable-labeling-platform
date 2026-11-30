@@ -1,0 +1,666 @@
+<!DOCTYPE html>
+<html xmlns="http://www.w3.org/1999/xhtml" lang="en" xml:lang="en"><head>
+
+<meta charset="utf-8">
+<meta name="generator" content="quarto-1.10.18">
+
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=yes">
+
+<meta name="dcterms.date" content="2026-11-15">
+
+<title>Smart meter archetypes (method)</title>
+<style>
+/* Default styles provided by pandoc.
+** See https://pandoc.org/MANUAL.html#variables-for-html for config info.
+*/
+span.smallcaps{font-variant: small-caps;}
+div.columns{display: flex; gap: 1.5em;}
+div.column{flex: auto;}
+@media screen {
+div.columns{gap: min(4vw, 1.5em);}
+div.column{overflow-x: auto;}
+}
+div.hanging-indent{margin-left: 1.5em; text-indent: -1.5em;}
+ul.task-list{list-style: none;}
+ul.task-list li input[type="checkbox"] {
+  width: 0.8em;
+  margin: 0 0.8em 0.2em -1em; /* quarto-specific, see https://github.com/quarto-dev/quarto-cli/issues/4556 */ 
+  vertical-align: middle;
+}
+</style>
+
+
+<script src="method_files/libs/clipboard/clipboard.min.js"></script>
+<script src="method_files/libs/quarto-html/quarto.js" type="module"></script>
+<script src="method_files/libs/quarto-html/tabsets/tabsets.js" type="module"></script>
+<script src="method_files/libs/quarto-html/popper.min.js"></script>
+<script src="method_files/libs/quarto-html/tippy.umd.min.js"></script>
+<script src="method_files/libs/quarto-html/anchor.min.js"></script>
+<link href="method_files/libs/quarto-html/tippy.css" rel="stylesheet">
+<link href="method_files/libs/quarto-html/quarto-syntax-highlighting-64a204ab8560d761af7679ceaba22944.css" rel="stylesheet" id="quarto-text-highlighting-styles">
+<script src="method_files/libs/bootstrap/bootstrap.min.js"></script>
+<link href="method_files/libs/bootstrap/bootstrap-icons.css" rel="stylesheet">
+<link href="method_files/libs/bootstrap/bootstrap-917079515d91bccb85b543faf8aa8bb6.min.css" rel="stylesheet" append-hash="true" id="quarto-bootstrap" data-mode="light">
+
+
+</head>
+
+<body class="fullcontent quarto-light">
+
+<div id="quarto-content" class="page-columns page-rows-contents page-layout-article">
+
+<main class="content" id="quarto-document-content">
+
+<header id="title-block-header" class="quarto-title-block default">
+<div class="quarto-title">
+<h1 class="title">Smart meter archetypes (method)</h1>
+</div>
+
+
+
+<div class="quarto-title-meta">
+
+    
+    <div>
+    <div class="quarto-title-meta-heading">Published</div>
+    <div class="quarto-title-meta-contents">
+      <p class="date">November 15, 2026</p>
+    </div>
+  </div>
+  
+    
+  </div>
+  
+
+
+</header>
+
+
+<p>Ang, Y. Q., Berzolla, Z., &amp; Reinhart, C. (2023). Smart meter-based archetypes for socioeconomically sensitive urban building energy modeling. <em>Building and Environment</em>, 246, 110991. <a href="https://doi.org/10.1016/j.buildenv.2023.110991" class="uri">https://doi.org/10.1016/j.buildenv.2023.110991</a>. The authors did not have permission to share their data, and they did not publish code.</p>
+<p>This folder has four notebooks. This one explains the method. Then:</p>
+<ol type="1">
+<li><code>data_preparation.qmd</code> builds the load profiles and the features.</li>
+<li><code>model_training.qmd</code> clusters the load profiles and trains the classifiers.</li>
+<li><code>model_test.qmd</code> tests the classifiers and gives an energy archetype to the Boston buildings.</li>
+</ol>
+<section id="the-perspective-energy-use" class="level3">
+<h3 class="anchored" data-anchor-id="the-perspective-energy-use">The perspective: energy use</h3>
+<p>The paper comes from urban building energy modeling (UBEM). A UBEM simulates the energy use of every building of a city with a physics-based building energy model, so that a city can see which retrofits, new construction or renewable energy would cut the most energy and carbon, and in which buildings.</p>
+<p>A city has too many buildings to describe each one, so a UBEM groups them into archetypes: buildings with similar physical characteristics share one simulation template, with the same construction, systems and usage schedules. Modelers usually define the archetypes by building age and use, for example a single-family home built before 1940.</p>
+<p>The archetypes of this paper are archetypes of energy use: groups of homes whose hourly electricity has the same shape across the day and across the seasons. The authors call the schedule of each group a <em>persona</em>.</p>
+</section>
+<section id="the-problem-the-classification-solves" class="level3">
+<h3 class="anchored" data-anchor-id="the-problem-the-classification-solves">The problem the classification solves</h3>
+<p>UBEMs describe the physical building and ignore who lives in it. A low-income home built before the 1940s gets the same template as one in an affluent neighborhood. The authors argue that this matters:</p>
+<ol type="1">
+<li>Occupant behavior changes the energy use of a building, and it is a main cause of the gap between simulated and measured energy.</li>
+<li>Low-income households spend a larger share of their income on energy (8.1 % against 2.3 % for other households in the U.S. in 2020), and money, not comfort, may decide how much they heat or cool.</li>
+<li>Uncalibrated UBEMs predict the energy of a whole city within about 20 %, because the errors of single buildings cancel out. It is not clear whether they still give good retrofit advice for specific buildings and groups, such as low-income homes, where the energy use may be well over or under the prediction.</li>
+</ol>
+<p>Previous work added socioeconomic factors to UBEMs, but none used measured energy data to build census-based templates. So the classification answers a need of energy policy: retrofit programs with billions of dollars behind them need archetypes that reflect the lived reality of the occupants. It also has to respect privacy, since measured energy data exists only for a few homes, and the archetypes must reach every building from data that cities already publish.</p>
+</section>
+<section id="the-data" class="level3">
+<h3 class="anchored" data-anchor-id="the-data">The data</h3>
+<ol type="1">
+<li><strong>Smart meter data.</strong> Hourly electricity of 229 homes in Evanston and 169 homes in Des Plaines, two cities of Cook County (Illinois), in 2017, after removing missing and incomplete readings. That is about 1.3 % of the residential units of both cities. The cities have similar housing but different incomes: the income per person is 37 % higher in Evanston.</li>
+<li><strong>Building characteristics.</strong> The property tax assessor data of Cook County: property class, neighborhood code, building age, number of rooms, attic type, basement type, wall material, roof material, central air conditioning, central heating and other heating provisions.</li>
+<li><strong>Socioeconomic data.</strong> The census data of the block group of each building: median home value, median income, median age, and the percentage of rental and of owner-occupied units.</li>
+<li><strong>Geometry</strong>, for the simulation: the building footprints of the cities, and heights from LiDAR, the mean of 100 random points inside each footprint.</li>
+</ol>
+<p>The method only covers residential buildings.</p>
+</section>
+<section id="the-method" class="level3">
+<h3 class="anchored" data-anchor-id="the-method">The method</h3>
+<p>The paper has five steps (its Figure 1):</p>
+<ol type="1">
+<li><strong>Clustering.</strong> For each home they kept the 96 hourly values of the two consecutive coldest days (Friday 6 and Saturday 7 January) and the two consecutive hottest days (Friday 21 and Saturday 22 July) of 2017, so that each profile has a weekday and a weekend day in winter and in summer. They subtracted from every hour the lowest hour of its day, which they call <em>baseload de-minimization</em>: the lowest hour stands for the devices that are always on, like the refrigerator, and what is left is the use that depends on the occupants. Then they normalized the profiles and clustered them with k-means and the dynamic time warping (DTW) distance, with the <code>tslearn</code> package. DTW lets two profiles align in time, so the same peak at 7 and at 8 in the morning counts as similar. They chose the number of clusters with the error sum of squares and the silhouette score, and kept four clusters.</li>
+<li><strong>Urban building geometry</strong>, from the footprints and the LiDAR heights.</li>
+<li><strong>Persona schedules.</strong> The center of each cluster became an hourly schedule between 0 and 1 for lighting, equipment, heating and cooling, for winter and summer weekdays and weekends.</li>
+<li><strong>Assigning the personas.</strong> They trained three tree-based classifiers (Random Forest, Extra Trees and XGBoost) that predict the cluster of a home from its building characteristics and socioeconomic data. They split the homes 80/20 into training and test sets, filled the missing values of the test set with the median or the most common value, and tuned each model with Bayesian optimization. The Random Forest was the best, with 85 % training and 60 % test accuracy. It then gave every residential building of both cities one cluster, and with it a template and a persona schedule.</li>
+<li><strong>Simulation.</strong> The UBEM of both cities, with Rhinoceros, the Urban Modeling Interface and EnergyPlus.</li>
+</ol>
+</section>
+<section id="what-they-found" class="level3">
+<h3 class="anchored" data-anchor-id="what-they-found">What they found</h3>
+<p>The four clusters, with the descriptions of the authors:</p>
+<table class="caption-top table">
+<colgroup>
+<col style="width: 25%">
+<col style="width: 25%">
+<col style="width: 25%">
+<col style="width: 25%">
+</colgroup>
+<thead>
+<tr class="header">
+<th>Cluster</th>
+<th>Homes in Evanston</th>
+<th>Homes in Des Plaines</th>
+<th>Description</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>1, “exurban, upper middle class”</td>
+<td>28</td>
+<td>15</td>
+<td>early afternoon peak; highest median income and age</td>
+</tr>
+<tr class="even">
+<td>2, “working 9-to-5”</td>
+<td>135</td>
+<td>82</td>
+<td>the typical profile, low in the morning and rising towards the evening</td>
+</tr>
+<tr class="odd">
+<td>3, “young, lower-income”</td>
+<td>7</td>
+<td>0</td>
+<td>high winter use, possibly electric space heaters; lowest median age and income, 57 % renters</td>
+</tr>
+<tr class="even">
+<td>4, “high energy users”</td>
+<td>59</td>
+<td>72</td>
+<td>like cluster 2 with higher peaks; fewest renters</td>
+</tr>
+</tbody>
+</table>
+<p>Building age and the number of rooms were the most important features, followed by four socioeconomic ones: median home value, median income, the rental percentage and median age. With the persona schedules instead of the default schedules, the simulated energy use intensity of the residential buildings rose by about 10 % in Evanston and 2.5 % in Des Plaines.</p>
+</section>
+<section id="what-the-classification-sees-and-what-it-does-not" class="level3">
+<h3 class="anchored" data-anchor-id="what-the-classification-sees-and-what-it-does-not">What the classification sees, and what it does not</h3>
+<ol type="1">
+<li>Each building gets one cluster, and every building of a cluster gets the same schedule, although the homes of a cluster vary.</li>
+<li>The socioeconomic data comes from the block group, the finest level that the census publishes, so all the buildings of a block group share these values.</li>
+<li>The meters measured electricity only. Homes that heat with gas use little electricity in winter, and the clustering groups them together.</li>
+<li>The data is from 2017, before COVID-19 changed when people stay at home.</li>
+</ol>
+</section>
+<section id="what-we-do-here" class="level3">
+<h3 class="anchored" data-anchor-id="what-we-do-here">What we do here</h3>
+<p>The smart meter data is not public. So we change four things:</p>
+<ol type="1">
+<li><strong>ResStock instead of smart meters.</strong> ResStock (NREL) samples dwelling units that represent the housing stock of each region, and simulates their energy use every 15 minutes with occupant schedules. We take the 1,056 occupied dwelling units of Boston in the 2025 release 1, simulated with the weather of 2018, and sum their electricity to hours. These are simulated profiles, not measurements, so our clusters show the behavior that ResStock assumes, not the lived reality that the paper measured.</li>
+<li><strong>The days of 2018.</strong> With the weather file of ResStock for Suffolk County, the coldest Friday and Saturday of 2018 are 5 and 6 January, and the hottest are 29 and 30 June.</li>
+<li><strong>The features.</strong> The classifier trains on the ResStock units and labels the Boston buildings, so both need the same features. The table below matches them.</li>
+<li><strong>We stop after step four.</strong> We build the archetypes and assign them, but we do not build the persona schedules or run an energy simulation.</li>
+</ol>
+<p>The buildings that we label are the 7,913 residential buildings among the 10,000 Imageable Boston buildings.</p>
+<table class="caption-top table">
+<colgroup>
+<col style="width: 33%">
+<col style="width: 33%">
+<col style="width: 33%">
+</colgroup>
+<thead>
+<tr class="header">
+<th>Feature of the paper</th>
+<th>ResStock unit (training)</th>
+<th>Boston building (labeling)</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>building age</td>
+<td>2018 minus the middle year of <code>in.vintage</code> (1930 for “before 1940”)</td>
+<td>2018 minus <code>YR_BUILT</code> of the assessment</td>
+</tr>
+<tr class="even">
+<td>property class</td>
+<td><code>in.geometry_building_type_recs</code>: single-family (detached or attached), 2 to 4 dwellings, 5 or more</td>
+<td>land use: R1 single-family; R2 and R3 two to four; R4 and A five or more; a condominium building by its number of units</td>
+</tr>
+<tr class="odd">
+<td>number of rooms</td>
+<td><code>in.bedrooms</code></td>
+<td><code>BED_RMS</code> per dwelling</td>
+</tr>
+<tr class="even">
+<td>size of the property</td>
+<td><code>in.sqft..ft2</code>, the floor area of the unit</td>
+<td><code>LIVING_AREA</code> per dwelling</td>
+</tr>
+<tr class="odd">
+<td>number of floors</td>
+<td><code>in.geometry_stories</code></td>
+<td><code>RES_FLOOR</code></td>
+</tr>
+<tr class="even">
+<td>central air conditioning</td>
+<td><code>in.hvac_cooling_type</code> is central AC or a ducted heat pump</td>
+<td><code>AC_TYPE</code> is C, central AC</td>
+</tr>
+<tr class="odd">
+<td>central heating</td>
+<td><code>in.hvac_heating_type</code> is ducted</td>
+<td><code>HEAT_TYPE</code> is F, forced hot air</td>
+</tr>
+<tr class="even">
+<td>other heating provisions</td>
+<td><code>in.heating_fuel</code> is electricity</td>
+<td><code>HEAT_TYPE</code> is E, electric, or P, heat pump</td>
+</tr>
+<tr class="odd">
+<td>median income of the block group</td>
+<td><code>in.representative_income</code>, the income of the household</td>
+<td>median household income of the block group (ACS 2022, table B19013)</td>
+</tr>
+<tr class="even">
+<td>rental and ownership percentages of the block group</td>
+<td><code>in.tenure</code> is renter</td>
+<td><code>OWN_OCC</code> is N: no owner lives in the building</td>
+</tr>
+</tbody>
+</table>
+<p>ResStock has no equivalent of the neighborhood code, the attic, basement, wall and roof types, the median home value or the median age, so we leave them out. The paper gave the classifier the parcel area of the tax data, while we give it the floor area per dwelling and the number of floors, both from the assessment for the Boston buildings.</p>
+<p>Two of the features change their level between training and labeling. For a ResStock unit, income and tenure describe the household. For a Boston building, the income is the median of its block group, as in the paper, and the tenure is whether an owner lives in the building. In Boston the assessment leaves bedrooms, air conditioning and heating empty for most four-to-six-family and apartment buildings, and we fill them as the authors filled their missing values. A condominium building takes these values from its units.</p>
+</section>
+
+</main>
+<!-- /main column -->
+<script id="quarto-html-after-body" type="application/javascript">
+  window.document.addEventListener("DOMContentLoaded", function (event) {
+    const icon = "";
+    const anchorJS = new window.AnchorJS();
+    anchorJS.options = {
+      placement: 'right',
+      icon: icon
+    };
+    anchorJS.add('.anchored');
+    const isCodeAnnotation = (el) => {
+      for (const clz of el.classList) {
+        if (clz.startsWith('code-annotation-')) {                     
+          return true;
+        }
+      }
+      return false;
+    }
+    const onCopySuccess = function(e) {
+      // button target
+      const button = e.trigger;
+      // don't keep focus
+      button.blur();
+      // flash "checked"
+      button.classList.add('code-copy-button-checked');
+      var currentTitle = button.getAttribute("title");
+      button.setAttribute("title", "Copied!");
+      let tooltip;
+      if (window.bootstrap) {
+        button.setAttribute("data-bs-toggle", "tooltip");
+        button.setAttribute("data-bs-placement", "left");
+        button.setAttribute("data-bs-title", "Copied!");
+        tooltip = new bootstrap.Tooltip(button, 
+          { trigger: "manual", 
+            customClass: "code-copy-button-tooltip",
+            offset: [0, -8]});
+        tooltip.show();    
+      }
+      setTimeout(function() {
+        if (tooltip) {
+          tooltip.hide();
+          button.removeAttribute("data-bs-title");
+          button.removeAttribute("data-bs-toggle");
+          button.removeAttribute("data-bs-placement");
+        }
+        button.setAttribute("title", currentTitle);
+        button.classList.remove('code-copy-button-checked');
+      }, 1000);
+      // clear code selection
+      e.clearSelection();
+    }
+    const getTextToCopy = function(trigger) {
+      const outerScaffold = trigger.parentElement.cloneNode(true);
+      const codeEl = outerScaffold.querySelector('code');
+      for (const childEl of codeEl.children) {
+        if (isCodeAnnotation(childEl)) {
+          childEl.remove();
+        }
+      }
+      return codeEl.innerText;
+    }
+    const clipboard = new window.ClipboardJS('.code-copy-button:not([data-in-quarto-modal])', {
+      text: getTextToCopy
+    });
+    clipboard.on('success', onCopySuccess);
+    if (window.document.getElementById('quarto-embedded-source-code-modal')) {
+      const clipboardModal = new window.ClipboardJS('.code-copy-button[data-in-quarto-modal]', {
+        text: getTextToCopy,
+        container: window.document.getElementById('quarto-embedded-source-code-modal')
+      });
+      clipboardModal.on('success', onCopySuccess);
+    }
+      var localhostRegex = new RegExp(/^(?:http|https):\/\/localhost\:?[0-9]*\//);
+      var mailtoRegex = new RegExp(/^mailto:/);
+        var filterRegex = new RegExp('/' + window.location.host + '/');
+      var isInternal = (href) => {
+          return filterRegex.test(href) || localhostRegex.test(href) || mailtoRegex.test(href);
+      }
+      // Inspect non-navigation links and adorn them if external
+     var links = window.document.querySelectorAll('a[href]:not(.nav-link):not(.navbar-brand):not(.toc-action):not(.sidebar-link):not(.sidebar-item-toggle):not(.pagination-link):not(.no-external):not([aria-hidden]):not(.dropdown-item):not(.quarto-navigation-tool):not(.about-link)');
+      for (var i=0; i<links.length; i++) {
+        const link = links[i];
+        if (!isInternal(link.href)) {
+          // undo the damage that might have been done by quarto-nav.js in the case of
+          // links that we want to consider external
+          if (link.dataset.originalHref !== undefined) {
+            link.href = link.dataset.originalHref;
+          }
+        }
+      }
+    function tippyHover(el, contentFn, onTriggerFn, onUntriggerFn) {
+      const config = {
+        allowHTML: true,
+        maxWidth: 500,
+        delay: 100,
+        arrow: false,
+        appendTo: function(el) {
+            return el.parentElement;
+        },
+        interactive: true,
+        interactiveBorder: 10,
+        theme: 'quarto',
+        placement: 'bottom-start',
+      };
+      if (contentFn) {
+        config.content = contentFn;
+      }
+      if (onTriggerFn) {
+        config.onTrigger = onTriggerFn;
+      }
+      if (onUntriggerFn) {
+        config.onUntrigger = onUntriggerFn;
+      }
+      window.tippy(el, config); 
+    }
+    const noterefs = window.document.querySelectorAll('a[role="doc-noteref"]');
+    for (var i=0; i<noterefs.length; i++) {
+      const ref = noterefs[i];
+      tippyHover(ref, function() {
+        // use id or data attribute instead here
+        let href = ref.getAttribute('data-footnote-href') || ref.getAttribute('href');
+        try { href = new URL(href).hash; } catch {}
+        const id = href.replace(/^#\/?/, "");
+        const note = window.document.getElementById(id);
+        if (note) {
+          return note.innerHTML;
+        } else {
+          return "";
+        }
+      });
+    }
+    const xrefs = window.document.querySelectorAll('a.quarto-xref');
+    const processXRef = (id, note) => {
+      // Strip column container classes
+      const stripColumnClz = (el) => {
+        el.classList.remove("page-full", "page-columns");
+        if (el.children) {
+          for (const child of el.children) {
+            stripColumnClz(child);
+          }
+        }
+      }
+      stripColumnClz(note)
+      if (id === null || id.startsWith('sec-')) {
+        // Special case sections, only their first couple elements
+        const container = document.createElement("div");
+        if (note.children && note.children.length > 2) {
+          container.appendChild(note.children[0].cloneNode(true));
+          for (let i = 1; i < note.children.length; i++) {
+            const child = note.children[i];
+            if (child.tagName === "P" && child.innerText === "") {
+              continue;
+            } else {
+              container.appendChild(child.cloneNode(true));
+              break;
+            }
+          }
+          if (window.Quarto?.typesetMath) {
+            window.Quarto.typesetMath(container);
+          }
+          return container.innerHTML
+        } else {
+          if (window.Quarto?.typesetMath) {
+            window.Quarto.typesetMath(note);
+          }
+          return note.innerHTML;
+        }
+      } else {
+        // Remove any anchor links if they are present
+        const anchorLink = note.querySelector('a.anchorjs-link');
+        if (anchorLink) {
+          anchorLink.remove();
+        }
+        if (window.Quarto?.typesetMath) {
+          window.Quarto.typesetMath(note);
+        }
+        if (note.classList.contains("callout")) {
+          return note.outerHTML;
+        } else {
+          return note.innerHTML;
+        }
+      }
+    }
+    for (var i=0; i<xrefs.length; i++) {
+      const xref = xrefs[i];
+      tippyHover(xref, undefined, function(instance) {
+        instance.disable();
+        let url = xref.getAttribute('href');
+        let hash = undefined; 
+        if (url.startsWith('#')) {
+          hash = url;
+        } else {
+          try { hash = new URL(url).hash; } catch {}
+        }
+        if (hash) {
+          const id = hash.replace(/^#\/?/, "");
+          const note = window.document.getElementById(id);
+          if (note !== null) {
+            try {
+              const html = processXRef(id, note.cloneNode(true));
+              instance.setContent(html);
+            } finally {
+              instance.enable();
+              instance.show();
+            }
+          } else {
+            // See if we can fetch this
+            fetch(url.split('#')[0])
+            .then(res => res.text())
+            .then(html => {
+              const parser = new DOMParser();
+              const htmlDoc = parser.parseFromString(html, "text/html");
+              const note = htmlDoc.getElementById(id);
+              if (note !== null) {
+                const html = processXRef(id, note);
+                instance.setContent(html);
+              } 
+            }).finally(() => {
+              instance.enable();
+              instance.show();
+            });
+          }
+        } else {
+          // See if we can fetch a full url (with no hash to target)
+          // This is a special case and we should probably do some content thinning / targeting
+          fetch(url)
+          .then(res => res.text())
+          .then(html => {
+            const parser = new DOMParser();
+            const htmlDoc = parser.parseFromString(html, "text/html");
+            const note = htmlDoc.querySelector('main.content');
+            if (note !== null) {
+              // This should only happen for chapter cross references
+              // (since there is no id in the URL)
+              // remove the first header
+              if (note.children.length > 0 && note.children[0].tagName === "HEADER") {
+                note.children[0].remove();
+              }
+              const html = processXRef(null, note);
+              instance.setContent(html);
+            } 
+          }).finally(() => {
+            instance.enable();
+            instance.show();
+          });
+        }
+      }, function(instance) {
+      });
+    }
+        let selectedAnnoteEl;
+        const selectorForAnnotation = ( cell, annotation) => {
+          let cellAttr = 'data-code-cell="' + cell + '"';
+          let lineAttr = 'data-code-annotation="' +  annotation + '"';
+          const selector = 'span[' + cellAttr + '][' + lineAttr + ']';
+          return selector;
+        }
+        const selectCodeLines = (annoteEl) => {
+          const doc = window.document;
+          const targetCell = annoteEl.getAttribute("data-target-cell");
+          const targetAnnotation = annoteEl.getAttribute("data-target-annotation");
+          const annoteSpan = window.document.querySelector(selectorForAnnotation(targetCell, targetAnnotation));
+          const lines = annoteSpan.getAttribute("data-code-lines").split(",");
+          const lineIds = lines.map((line) => {
+            return targetCell + "-" + line;
+          })
+          let top = null;
+          let height = null;
+          let parent = null;
+          if (lineIds.length > 0) {
+              //compute the position of the single el (top and bottom and make a div)
+              const el = window.document.getElementById(lineIds[0]);
+              top = el.offsetTop;
+              height = el.offsetHeight;
+              parent = el.parentElement.parentElement;
+            if (lineIds.length > 1) {
+              const lastEl = window.document.getElementById(lineIds[lineIds.length - 1]);
+              const bottom = lastEl.offsetTop + lastEl.offsetHeight;
+              height = bottom - top;
+            }
+            if (top !== null && height !== null && parent !== null) {
+              // cook up a div (if necessary) and position it 
+              let div = window.document.getElementById("code-annotation-line-highlight");
+              if (div === null) {
+                div = window.document.createElement("div");
+                div.setAttribute("id", "code-annotation-line-highlight");
+                div.style.position = 'absolute';
+                parent.appendChild(div);
+              }
+              div.style.top = top - 2 + "px";
+              div.style.height = height + 4 + "px";
+              div.style.left = 0;
+              let gutterDiv = window.document.getElementById("code-annotation-line-highlight-gutter");
+              if (gutterDiv === null) {
+                gutterDiv = window.document.createElement("div");
+                gutterDiv.setAttribute("id", "code-annotation-line-highlight-gutter");
+                gutterDiv.style.position = 'absolute';
+                const codeCell = window.document.getElementById(targetCell);
+                const gutter = codeCell.querySelector('.code-annotation-gutter');
+                gutter.appendChild(gutterDiv);
+              }
+              gutterDiv.style.top = top - 2 + "px";
+              gutterDiv.style.height = height + 4 + "px";
+            }
+            selectedAnnoteEl = annoteEl;
+          }
+        };
+        const unselectCodeLines = () => {
+          const elementsIds = ["code-annotation-line-highlight", "code-annotation-line-highlight-gutter"];
+          elementsIds.forEach((elId) => {
+            const div = window.document.getElementById(elId);
+            if (div) {
+              div.remove();
+            }
+          });
+          selectedAnnoteEl = undefined;
+        };
+          // Handle positioning of the toggle
+      window.addEventListener(
+        "resize",
+        throttle(() => {
+          elRect = undefined;
+          if (selectedAnnoteEl) {
+            selectCodeLines(selectedAnnoteEl);
+          }
+        }, 10)
+      );
+      function throttle(fn, ms) {
+      let throttle = false;
+      let timer;
+        return (...args) => {
+          if(!throttle) { // first call gets through
+              fn.apply(this, args);
+              throttle = true;
+          } else { // all the others get throttled
+              if(timer) clearTimeout(timer); // cancel #2
+              timer = setTimeout(() => {
+                fn.apply(this, args);
+                timer = throttle = false;
+              }, ms);
+          }
+        };
+      }
+        // Attach click handler to the DT
+        const annoteDls = window.document.querySelectorAll('dt[data-target-cell]');
+        for (const annoteDlNode of annoteDls) {
+          annoteDlNode.addEventListener('click', (event) => {
+            const clickedEl = event.target;
+            if (clickedEl !== selectedAnnoteEl) {
+              unselectCodeLines();
+              const activeEl = window.document.querySelector('dt[data-target-cell].code-annotation-active');
+              if (activeEl) {
+                activeEl.classList.remove('code-annotation-active');
+              }
+              selectCodeLines(clickedEl);
+              clickedEl.classList.add('code-annotation-active');
+            } else {
+              // Unselect the line
+              unselectCodeLines();
+              clickedEl.classList.remove('code-annotation-active');
+            }
+          });
+        }
+    const findCites = (el) => {
+      const parentEl = el.parentElement;
+      if (parentEl) {
+        const cites = parentEl.dataset.cites;
+        if (cites) {
+          return {
+            el,
+            cites: cites.split(' ')
+          };
+        } else {
+          return findCites(el.parentElement)
+        }
+      } else {
+        return undefined;
+      }
+    };
+    var bibliorefs = window.document.querySelectorAll('a[role="doc-biblioref"]');
+    for (var i=0; i<bibliorefs.length; i++) {
+      const ref = bibliorefs[i];
+      const citeInfo = findCites(ref);
+      if (citeInfo) {
+        tippyHover(citeInfo.el, function() {
+          var popup = window.document.createElement('div');
+          citeInfo.cites.forEach(function(cite) {
+            var citeDiv = window.document.createElement('div');
+            citeDiv.classList.add('hanging-indent');
+            citeDiv.classList.add('csl-entry');
+            var biblioDiv = window.document.getElementById('ref-' + cite);
+            if (biblioDiv) {
+              citeDiv.innerHTML = biblioDiv.innerHTML;
+            }
+            popup.appendChild(citeDiv);
+          });
+          return popup.innerHTML;
+        });
+      }
+    }
+  });
+  </script>
+</div> <!-- /content -->
+
+
+
+
+</body></html>

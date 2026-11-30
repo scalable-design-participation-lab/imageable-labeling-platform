@@ -1,0 +1,28 @@
+# macOS
+.DS_Store
+**/.DS_Store
+
+# Python
+.venv/
+__pycache__/
+*.pyc
+.mypy_cache/
+
+# Claude Code settings of this computer
+.claude/
+
+# Data of each experiment: downloads, trained models and results (heavy, rebuilt by the notebooks)
+notebooks/*/data/
+
+# Explorer cluster job files
+*.sbatch
+
+# Model weights
+*.pt
+*.joblib
+*.pkl
+
+# Street View photo galleries of the model tests (heavy images)
+notebooks/2026_11_15_archetype_classification_salazar_miranda_et_al/model_test_files/figure-html/cell-11-output-1.png
+notebooks/2026_11_16_archetype_classification_imageable/model_test_files/figure-html/cell-8-output-1.png
+notebooks/2026_11_22_archetype_classification_ugwoke_et_al/model_test_files/figure-html/cell-14-output-1.png

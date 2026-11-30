@@ -1,0 +1,277 @@
+---
+title: Imageable archetypes (model test)
+jupyter: imageable-labeling-platform
+date: 2026-11-16
+execute:
+    warning: false
+---
+In this notebook we show the archetypes of the clustering paper for the 10,000 Imageable Boston buildings, the same way as the two other archetype systems of this project: the housing typologies of Salazar-Miranda and Talen (`2026_11_15_archetype_classification_salazar_miranda_et_al`) and the energy archetypes of Ang, Berzolla and Reinhart (`2026_11_15_archetype_classification_ang_et_al`).
+
+The clusters belong to the cluster then predict height model of the clustering paper, trained on Boston. The model groups the buildings by the Imageable features of their footprint, their neighbours and their facade materials, and it has three clusters in Boston. The paper names each cluster from the mean height, footprint area, distance to neighbours and leading facade material of its buildings.
+
+### Opening the data
+
+The cluster of each Boston building comes from `data_boston.json`. The footprint area, the distance to the neighbours and the facade materials come from the Imageable results of each batch of buildings.
+
+```{python}
+from pathlib import Path
+import os
+import ast
+import json
+import textwrap
+import joblib
+import numpy as np
+import pandas as pd
+import geopandas as gpd
+import matplotlib.pyplot as plt
+import cmcrameri.cm as cmc
+from PIL import Image
+from imageable.visualization.wheel_visualization import WheelElement, WheelVisualization
+from imageable.visualization.footprints_2d import display_footprints_categorical
+from src.figures import draw_row_shares
+
+SRC_DATA_PATH = Path("/Users/legariapena.j/Library/CloudStorage/GoogleDrive-legariapena.j@husky.neu.edu/Shared drives/Cool and Carbon Free Africa/Building Image Datasets/data")
+BOSTON_PATH = SRC_DATA_PATH/"boston"
+BOSTON_FOOTPRINTS_PATH = BOSTON_PATH/"footprints"/"labelled_buildings_meters.geojson"
+
+IMAGEABLE_DATA_PATH = Path("/Users/legariapena.j/Documents/imageable-2026/imageable/data")
+BOSTON_DICTIONARIES_PATH = IMAGEABLE_DATA_PATH/"training_validation_data"/"data_boston.json"
+BOSTON_MODEL_PATH = IMAGEABLE_DATA_PATH/"models"/"cluster_ensemble_model_boston.pkl"
+
+CARTO_API_KEY = os.environ.get("CARTO_API_KEY")
+VALID_MATERIALS = ["concrete", "metal", "glass", "plastic", "asphalt", "brick", "human_body", "wood", "plaster", "leaf"]
+MATERIAL_NAMES = {"human_body": "person", "leaf": "vegetation"}
+ARCHETYPE_COLORS = ["#2a78d6", "#eb6834", "#1baf7a"]
+WHEEL_LABEL_WIDTH = 22
+
+footprints = gpd.read_file(BOSTON_FOOTPRINTS_PATH)
+footprints["building_id"] = [f"building_{i + 1}" for i in range(len(footprints))]
+
+with open(BOSTON_DICTIONARIES_PATH, "r") as f:
+    boston_dictionaries = json.load(f)
+clusters = pd.DataFrame({
+    "building_id": [d["building_id"] for d in boston_dictionaries],
+    "cluster": [d["cluster"] + 1 for d in boston_dictionaries],
+    "clustering_features": [d["features"][:-1] for d in boston_dictionaries],
+})
+
+batches = []
+for i in range(10):
+    first_index = 1 if i == 0 else i*1000
+    second_index = (i + 1)*1000
+    batch_path = BOSTON_PATH/f"Images {first_index} - {second_index}"/f"building_data_{first_index}_{second_index}.geojson"
+    batches.append(gpd.read_file(batch_path, columns = ["building_id", "projected_area", "mean_distance_to_neighbors", "material_percentages"], ignore_geometry = True))
+imageable_results = pd.concat(batches, ignore_index = True)
+
+clustering_model = joblib.load(BOSTON_MODEL_PATH)
+```
+
+### The materials of each facade
+
+The material dictionaries of Imageable sometimes nest the shares under a `percentages` key. We keep the ten materials that the models use, as share of the facade they cover together.
+
+```{python}
+def get_material_shares(material_percentages):
+    materials = ast.literal_eval(material_percentages) if isinstance(material_percentages, str) else {}
+    materials = materials.get("percentages", materials) if isinstance(materials, dict) else {}
+    materials = ast.literal_eval(materials) if isinstance(materials, str) else materials
+    shares = {m: float(materials[m]) for m in VALID_MATERIALS if isinstance(materials.get(m), (int, float))}
+    total = sum(shares.values())
+    return {m: share/total for m, share in shares.items()} if total > 0 else {}
+
+material_shares = pd.DataFrame([get_material_shares(x) for x in imageable_results["material_percentages"]], columns = VALID_MATERIALS)
+imageable_results = pd.concat([imageable_results.drop(columns = "material_percentages"), material_shares], axis = 1)
+
+boston_buildings = footprints.merge(clusters, on = "building_id").merge(imageable_results, on = "building_id")
+print(f"{len(boston_buildings)} of the {len(footprints)} Boston buildings have a cluster.")
+```
+
+### The names of the archetypes
+
+The paper names the clusters with these rules (section 4.3 of the clustering paper):
+
+1. Height: low-rise below 7 m, mid-rise from 7 to 13 m, tall above 13 m.
+2. Footprint: very small below 100 m², small up to 250 m², medium up to 500 m², large up to 2,000 m², very large above.
+3. Sparse areas: a mean distance to the neighbours above 90 m.
+4. Facade: the material with the largest mean share is named, unless it is metal. When vegetation leads, the name carries no footprint size.
+
+The footprint area is the `projected_area` of Imageable, which Imageable measures in the Web Mercator projection. In Boston that is about 1.8 times the area on the ground, and the rules of the paper apply to it.
+
+```{python}
+def name_by_the_rules_of_the_paper(height, footprint_area, distance_to_neighbors, leading_material):
+    height_name = "low-rise" if height < 7 else "mid-rise" if height <= 13 else "tall"
+    if leading_material == "leaf":
+        return f"{height_name} + vegetation-dominated facades"
+    footprint_name = (
+        "very small" if footprint_area < 100
+        else "small" if footprint_area <= 250
+        else "medium" if footprint_area <= 500
+        else "large" if footprint_area <= 2000
+        else "very large"
+    )
+    parts = [height_name, f"{footprint_name} footprint"]
+    if distance_to_neighbors > 90:
+        parts.append("sparse areas")
+    if leading_material != "metal":
+        parts.append(f"{MATERIAL_NAMES.get(leading_material, leading_material)} facades")
+    return " + ".join(parts)
+
+by_cluster = boston_buildings.groupby("cluster")
+archetypes = pd.DataFrame({
+    "buildings": by_cluster.size(),
+    "mean height (m)": by_cluster["height_meters"].mean(),
+    "mean footprint area (m²)": by_cluster["projected_area"].mean(),
+    "mean distance to neighbours (m)": by_cluster["mean_distance_to_neighbors"].mean(),
+    "leading material": by_cluster[VALID_MATERIALS].mean().idxmax(axis = 1),
+})
+archetypes["name"] = [
+    name_by_the_rules_of_the_paper(row["mean height (m)"], row["mean footprint area (m²)"], row["mean distance to neighbours (m)"], row["leading material"])
+    for _, row in archetypes.iterrows()
+]
+ARCHETYPE_NAMES = archetypes["name"].to_dict()
+
+archetypes.round(1)
+```
+
+These are the three names of the Boston clusters in the clustering paper.
+
+### Archetypes and land use
+
+As for the two other archetype systems, we compare the archetypes with the land use of the City of Boston. Each row is a land use, and each column the share of its buildings in each archetype.
+
+```{python}
+LAND_USE_NAMES = {
+    "R1": "R1 one-family",
+    "R2": "R2 two-family",
+    "R3": "R3 three-family",
+    "R4": "R4 four to six units",
+    "A": "A apartments, seven or more units",
+    "CM": "CM condominium building",
+    "RC": "RC residential and commercial",
+    "C": "C commercial",
+    "E": "E tax-exempt",
+    "I": "I industrial",
+}
+
+with_land_use = boston_buildings[boston_buildings["Land_Use"].isin(LAND_USE_NAMES)]
+land_use_counts = pd.crosstab(
+    with_land_use["Land_Use"].map(LAND_USE_NAMES),
+    with_land_use["cluster"].map(ARCHETYPE_NAMES),
+).reindex(index = LAND_USE_NAMES.values(), columns = ARCHETYPE_NAMES.values(), fill_value = 0)
+land_use_counts.columns = [name.replace(" + ", "\n+ ") for name in land_use_counts.columns]
+
+figure, axis = plt.subplots(figsize = (11, 6.5))
+draw_row_shares(land_use_counts, axis, row_label = "Land use of the City of Boston", column_label = "Imageable archetype")
+axis.set_aspect("auto")
+plt.setp(axis.get_xticklabels(), rotation = 0, ha = "center")
+plt.show()
+```
+
+### The archetypes on a map
+
+Each footprint is one of the Boston buildings, colored by its archetype. The footprints are drawn 10 m larger than they are, so that the small ones show at the scale of the city.
+
+```{python}
+display_footprints_categorical(
+    boston_buildings.assign(archetype = boston_buildings["cluster"].map(ARCHETYPE_NAMES)),
+    column = "archetype",
+    colors = ARCHETYPE_COLORS,
+    category_order = list(ARCHETYPE_NAMES.values()),
+    width = 14,
+    height = 7,
+    annot_fontsize = 10,
+    buffer_meters = 10,
+    add_basemap = True,
+    basemap_source = "CartoDB.PositronNoLabels",
+    basemap_api_key = CARTO_API_KEY,
+    dpi = 150,
+)
+```
+
+### The wheel of the archetypes
+
+The wheel shows what the names rest on: the mean height, footprint area and distance to the neighbours, and the leading facade material of each archetype. It adds the footprint and photo of the building nearest to the center of the cluster, as in the wheels of the paper. The share of the buildings is in the map legend, and the land use in the table above.
+
+```{python}
+def get_image_path(building_id):
+    n = int(building_id.split("_")[-1])
+    batch = (n - 1)//1000
+    folder = f"Images {batch*1000 if batch > 0 else 1} - {(batch + 1)*1000}"
+    return BOSTON_PATH/folder/building_id/"image.jpg"
+
+def has_photo(image_path):
+    return image_path.exists() and image_path.stat().st_size > 0
+
+def get_distance_to_cluster_center(clustering_features, cluster):
+    return np.linalg.norm(np.array(clustering_features) - clustering_model.cluster_centers_[cluster - 1])
+
+boston_buildings["image_path"] = boston_buildings["building_id"].map(get_image_path)
+boston_buildings["has_photo"] = boston_buildings["image_path"].map(has_photo)
+boston_buildings["distance_to_center"] = [get_distance_to_cluster_center(f, c) for f, c in zip(boston_buildings["clustering_features"], boston_buildings["cluster"])]
+
+def get_wheel_label(name):
+    parts = name.split(" + ")
+    lines = [parts[0]] + [f"+ {part}" for part in parts[1:]]
+    return "\n".join(textwrap.fill(line, WHEEL_LABEL_WIDTH) for line in lines)
+
+def get_archetype_wheel_elements(cluster):
+    buildings = boston_buildings[boston_buildings["cluster"] == cluster]
+    group_name = get_wheel_label(ARCHETYPE_NAMES[cluster])
+    archetype = archetypes.loc[cluster]
+    nearest_building = buildings[buildings["has_photo"]].nsmallest(1, "distance_to_center").iloc[0]
+    leading_material = MATERIAL_NAMES.get(archetype["leading material"], archetype["leading material"])
+    return [
+        WheelElement(data = archetype["mean height (m)"], group_name = group_name, feature_name = "Height (m)"),
+        WheelElement(data = archetype["mean footprint area (m²)"], group_name = group_name, feature_name = "Footprint area (m²)"),
+        WheelElement(data = archetype["mean distance to neighbours (m)"], group_name = group_name, feature_name = "Distance to neighbours (m)"),
+        WheelElement(leading_material, group_name = group_name, feature_name = "Material"),
+        WheelElement(nearest_building["geometry"], group_name = group_name, feature_name = "Footprint"),
+        WheelElement(np.array(Image.open(nearest_building["image_path"])), group_name = group_name, feature_name = "Image"),
+    ]
+
+all_elements = []
+for cluster in ARCHETYPE_NAMES:
+    all_elements.extend(get_archetype_wheel_elements(cluster))
+
+visualization = WheelVisualization(
+    all_elements,
+    radius_size = 40,
+    image_scale = 0.65,
+    image_outer_boost = 1.2,
+    reduction_factor = 0.4
+    )
+
+visualization.draw_wheel(
+    cmap = cmc.batlow,
+    radial_alpha = 0.1,
+    circle_linewidth = 0.7,
+    figure_height = 12,
+    figure_width = 12,
+    group_label_boost = 2.6,
+    wedge_gamma = 0.6,
+    n_ticks = 3)
+```
+
+### Examples of each archetype
+
+The five buildings nearest to the center of each cluster.
+
+```{python}
+EXAMPLES_PER_ARCHETYPE = 5
+
+figure, axes = plt.subplots(len(ARCHETYPE_NAMES), EXAMPLES_PER_ARCHETYPE, figsize = (2.2*EXAMPLES_PER_ARCHETYPE, 2.5*len(ARCHETYPE_NAMES)))
+for row, cluster in enumerate(ARCHETYPE_NAMES):
+    examples = boston_buildings[(boston_buildings["cluster"] == cluster) & boston_buildings["has_photo"]].nsmallest(EXAMPLES_PER_ARCHETYPE, "distance_to_center")
+    for column in range(EXAMPLES_PER_ARCHETYPE):
+        axis = axes[row, column]
+        axis.set_axis_off()
+        if column < len(examples):
+            example = examples.iloc[column]
+            axis.imshow(Image.open(example["image_path"]))
+            axis.set_title(f"{example['height_meters']:.1f} m, {example['Land_Use']}", fontsize = 8)
+    axes[row, 0].text(-0.08, 0.5, ARCHETYPE_NAMES[cluster].replace(" + ", "\n+ "), transform = axes[row, 0].transAxes, rotation = 90, ha = "right", va = "center", fontsize = 9)
+plt.tight_layout()
+plt.show()
+```
+
+The title of each photo is the height of the building and its land use.

@@ -1,0 +1,235 @@
+---
+title: Smart meter archetypes (model test)
+jupyter: imageable-labeling-platform
+date: 2026-11-15
+execute:
+    warning: false
+---
+In this notebook we test the three classifiers of `model_training.qmd` on the 20 % of the ResStock units that they did not see, and we keep the best one, as the authors did. Then we give an energy archetype to every residential building among the 10,000 Imageable Boston buildings, and we show the archetypes on a map and on a wheel.
+
+### Opening the classifiers and the data
+
+```{python}
+from pathlib import Path
+import io
+import os
+import numpy as np
+import pandas as pd
+import geopandas as gpd
+import matplotlib.pyplot as plt
+import cmcrameri.cm as cmc
+import joblib
+from PIL import Image
+from imageable.visualization.wheel_visualization import WheelElement, WheelVisualization
+from imageable.visualization.footprints_2d import display_footprints_categorical
+from src.building_features import FEATURES
+from src.figures import draw_row_shares
+
+EXPERIMENT_PATH = Path("/Users/legariapena.j/Documents/imageable-labeling-platform/notebooks/2026_11_15_archetype_classification_ang_et_al")
+DATA_PATH = EXPERIMENT_PATH/"data"
+RESSTOCK_FEATURES_PATH = DATA_PATH/"resstock_features.csv"
+CLUSTERS_PATH = DATA_PATH/"clusters.csv"
+CLUSTERING_MODEL_PATH = DATA_PATH/"clustering_model.joblib"
+CLASSIFIERS_PATH = DATA_PATH/"archetype_classifiers.joblib"
+BOSTON_BUILDINGS_PATH = DATA_PATH/"boston_buildings.gpkg"
+BOSTON_ARCHETYPES_PATH = DATA_PATH/"boston_archetypes.csv"
+
+SRC_DATA_PATH = Path("/Users/legariapena.j/Library/CloudStorage/GoogleDrive-legariapena.j@husky.neu.edu/Shared drives/Cool and Carbon Free Africa/Building Image Datasets/data")
+BOSTON_IMAGES_PATH = SRC_DATA_PATH/"boston"
+
+CARTO_API_KEY = os.environ.get("CARTO_API_KEY")
+CLUSTER_COLORS = ["#2a78d6", "#eb6834", "#1baf7a", "#eda100", "#e87ba4", "#008300", "#6250d6", "#e34948"]
+SOCIOECONOMIC_FEATURES = ["household_income", "renter"]
+
+resstock_unit_features = pd.read_csv(RESSTOCK_FEATURES_PATH, index_col = "bldg_id")
+clusters = pd.read_csv(CLUSTERS_PATH, index_col = "bldg_id")["cluster"]
+clustering_model = joblib.load(CLUSTERING_MODEL_PATH)
+classifiers = joblib.load(CLASSIFIERS_PATH)
+tuned_models = classifiers["models"]
+NUMBER_OF_CLUSTERS = clusters.nunique()
+CLUSTER_NAMES = [f"Cluster {cluster}" for cluster in range(1, NUMBER_OF_CLUSTERS + 1)]
+ARCHETYPE_NAMES = {
+    1: "winter evening peaks + pre-1940 buildings",
+    2: "all-day winter use + electric heating + lower income",
+    3: "summer peaks + post-war buildings",
+    4: "daily evening peaks + gas or oil heating + more single-family homes",
+}
+```
+
+The names of the archetypes come from `model_training.qmd`, where the load profiles and the features of each cluster explain them.
+
+### Accuracy on the test units
+
+The accuracy is the share of units whose predicted cluster is their cluster. As a reference, the cell also gives the accuracy of always guessing the largest cluster.
+
+```{python}
+training_features = resstock_unit_features.loc[classifiers["training_ids"], FEATURES]
+test_features = resstock_unit_features.loc[classifiers["test_ids"], FEATURES]
+training_clusters = clusters.loc[classifiers["training_ids"]] - 1
+test_clusters = clusters.loc[classifiers["test_ids"]] - 1
+
+accuracies = pd.DataFrame({
+    "training accuracy (%)": {name: 100*search.best_estimator_.score(training_features, training_clusters) for name, search in tuned_models.items()},
+    "test accuracy (%)": {name: 100*search.best_estimator_.score(test_features, test_clusters) for name, search in tuned_models.items()},
+}).round(1)
+best_model_name = accuracies["test accuracy (%)"].idxmax()
+best_model = tuned_models[best_model_name].best_estimator_
+
+largest_cluster_share = 100*test_clusters.value_counts(normalize = True).max()
+print(f"The best model on the test units is the {best_model_name}. Always guessing the largest cluster would be right for {largest_cluster_share:.0f} % of them.")
+accuracies
+```
+
+The authors' best model was a Random Forest, with 85 % training and 60 % test accuracy. Each row below is the cluster of a test unit, and each column the cluster that the best model predicted, as a share of the row.
+
+```{python}
+predicted_test_clusters = best_model.predict(test_features)
+test_counts = pd.crosstab(
+    pd.Series(test_clusters.to_numpy() + 1, name = "cluster").map(lambda cluster: f"Cluster {cluster}"),
+    pd.Series(predicted_test_clusters + 1, name = "predicted").map(lambda cluster: f"Cluster {cluster}"),
+).reindex(index = CLUSTER_NAMES, columns = CLUSTER_NAMES, fill_value = 0)
+
+figure, axis = plt.subplots(figsize = (5, 4))
+draw_row_shares(test_counts, axis, row_label = "Cluster of the load profile", column_label = "Cluster of the classifier")
+plt.show()
+```
+
+### Which features matter
+
+The authors read the feature importance of their Random Forest (their Figure 9): building age and the number of rooms came first, then the socioeconomic features. A tree-based model scores a feature by how much its splits improve the predictions, summed over all the trees.
+
+```{python}
+importances = pd.Series(best_model.feature_importances_, index = FEATURES).sort_values(ascending = False)
+colors = ["#eb6834" if feature in SOCIOECONOMIC_FEATURES else "#2a78d6" for feature in importances.index]
+
+figure, axis = plt.subplots(figsize = (9, 3.5))
+axis.bar(importances.index.str.replace("_", " "), importances, color = colors)
+axis.set_ylabel("Feature importance")
+axis.tick_params(axis = "x", rotation = 45)
+plt.setp(axis.get_xticklabels(), ha = "right")
+axis.spines[["top", "right"]].set_visible(False)
+axis.legend(handles = [plt.Rectangle((0, 0), 1, 1, color = "#2a78d6"), plt.Rectangle((0, 0), 1, 1, color = "#eb6834")], labels = ["building characteristics", "socioeconomic"], frameon = False)
+plt.show()
+```
+
+Electric heating comes first here, not building age as in the paper. In ResStock, the winter electricity of a unit depends most on whether it heats with electricity. The Boston assessment records the heating system, not the fuel, so it only shows electric heating for buildings with electric heaters or heat pumps. The table compares the share of electric heating in both sources, and in Boston only counts the buildings whose heating the assessment records.
+
+```{python}
+boston_buildings = gpd.read_file(BOSTON_BUILDINGS_PATH)
+pd.DataFrame({
+    "electric heating (%)": [
+        100*resstock_unit_features["electric_heating"].mean(),
+        100*boston_buildings["electric_heating"].mean(),
+    ],
+}, index = ["ResStock units of Boston", "Boston buildings in the assessment"]).round(1)
+```
+
+### The archetypes of the Boston buildings
+
+As the authors did for the buildings without a smart meter, we fill a missing feature with the median of the Boston buildings for a numerical feature, and with the most common value for a yes-or-no feature. Then the best model gives each building the most probable cluster.
+
+```{python}
+BINARY_FEATURES = [feature for feature in FEATURES if resstock_unit_features[feature].isin([0, 1]).all()]
+NUMERICAL_FEATURES = [feature for feature in FEATURES if feature not in BINARY_FEATURES]
+
+boston_features = boston_buildings[FEATURES].copy()
+boston_features[NUMERICAL_FEATURES] = boston_features[NUMERICAL_FEATURES].fillna(boston_features[NUMERICAL_FEATURES].median())
+boston_features[BINARY_FEATURES] = boston_features[BINARY_FEATURES].fillna(boston_features[BINARY_FEATURES].mode().iloc[0])
+
+cluster_probabilities = best_model.predict_proba(boston_features)
+boston_buildings["cluster"] = cluster_probabilities.argmax(axis = 1) + 1
+boston_buildings["cluster_probability"] = cluster_probabilities.max(axis = 1)
+boston_buildings[["building_id", "cluster", "cluster_probability"]].to_csv(BOSTON_ARCHETYPES_PATH, index = False)
+
+pd.DataFrame({
+    "buildings": boston_buildings["cluster"].value_counts().reindex(range(1, NUMBER_OF_CLUSTERS + 1), fill_value = 0),
+    "share of the Boston buildings (%)": (100*boston_buildings["cluster"].value_counts(normalize = True)).reindex(range(1, NUMBER_OF_CLUSTERS + 1), fill_value = 0).round(1),
+    "share of the ResStock units (%)": (100*clusters.value_counts(normalize = True)).sort_index().round(1),
+}).rename(index = ARCHETYPE_NAMES)
+```
+
+### The archetypes on a map
+
+Each footprint is one residential Boston building, colored by its energy archetype. The footprints are drawn 10 m larger than they are, so that the small ones show at the scale of the city.
+
+```{python}
+display_footprints_categorical(
+    boston_buildings.assign(archetype = boston_buildings["cluster"].map(ARCHETYPE_NAMES)),
+    column = "archetype",
+    colors = CLUSTER_COLORS[:NUMBER_OF_CLUSTERS],
+    category_order = list(ARCHETYPE_NAMES.values()),
+    width = 14,
+    height = 7,
+    annot_fontsize = 10,
+    n_rows_legend = 2,
+    buffer_meters = 10,
+    add_basemap = True,
+    basemap_source = "CartoDB.PositronNoLabels",
+    basemap_api_key = CARTO_API_KEY,
+    dpi = 150,
+)
+```
+
+### The wheel of the energy archetypes
+
+The wheel summarizes each archetype in Boston: the median age of its buildings, the median household income of their block groups, the share of renter buildings, the mean height of its buildings (ground truth), the center of its load profiles, and the footprint and photo of the building that has the highest probability of that archetype among the buildings with a photo. The share of the buildings in each archetype is in the table above.
+
+```{python}
+def get_image_path(building_id):
+    n = int(building_id.split("_")[-1])
+    batch = (n - 1)//1000
+    folder = f"Images {batch*1000 if batch > 0 else 1} - {(batch + 1)*1000}"
+    return BOSTON_IMAGES_PATH/folder/building_id/"image.jpg"
+
+def has_photo(image_path):
+    return image_path.exists() and image_path.stat().st_size > 0
+
+def draw_load_profile(cluster):
+    figure, axis = plt.subplots(figsize = (2.4, 2.4), dpi = 120)
+    axis.axvspan(0, 48, color = "#1f77b4", alpha = 0.12)
+    axis.axvspan(48, 96, color = "#ff7f0e", alpha = 0.12)
+    axis.plot(clustering_model.cluster_centers_[cluster - 1].ravel(), color = "#d62728", linewidth = 2)
+    axis.set_axis_off()
+    buffer = io.BytesIO()
+    figure.savefig(buffer, format = "png", bbox_inches = "tight", facecolor = "white")
+    plt.close(figure)
+    return np.array(Image.open(buffer).convert("RGB"))
+
+def get_archetype_wheel_elements(cluster):
+    buildings = boston_buildings[boston_buildings["cluster"] == cluster]
+    group_name = ARCHETYPE_NAMES[cluster].replace(" + ", "\n+ ")
+    buildings_with_photo = buildings[buildings["building_id"].map(get_image_path).map(has_photo)]
+    most_probable_building = buildings_with_photo.loc[buildings_with_photo["cluster_probability"].idxmax()]
+    return [
+        WheelElement(data = buildings["building_age"].median(), group_name = group_name, feature_name = "Building age (years)"),
+        WheelElement(data = buildings["household_income"].median()/1000, group_name = group_name, feature_name = "Income ($1,000)"),
+        WheelElement(data = 100*buildings["renter"].mean(), group_name = group_name, feature_name = "Renters (%)"),
+        WheelElement(data = buildings["height_meters"].mean(), group_name = group_name, feature_name = "Height (m)"),
+        WheelElement(draw_load_profile(cluster), group_name = group_name, feature_name = "Load profile"),
+        WheelElement(most_probable_building["geometry"], group_name = group_name, feature_name = "Footprint"),
+        WheelElement(np.array(Image.open(get_image_path(most_probable_building["building_id"]))), group_name = group_name, feature_name = "Image"),
+    ]
+
+clusters_in_boston = [cluster for cluster in range(1, NUMBER_OF_CLUSTERS + 1) if (boston_buildings["cluster"] == cluster).any()]
+all_elements = []
+for cluster in clusters_in_boston:
+    all_elements.extend(get_archetype_wheel_elements(cluster))
+
+visualization = WheelVisualization(
+    all_elements,
+    radius_size = 40,
+    image_scale = 0.66,
+    image_outer_boost = 1.2,
+    reduction_factor = 0.42
+    )
+
+visualization.draw_wheel(
+    cmap = cmc.batlow,
+    radial_alpha = 0.1,
+    circle_linewidth = 0.7,
+    figure_height = 12,
+    figure_width = 12,
+    group_label_boost = 3.0,
+    wedge_gamma = 0.6,
+    n_ticks = 3)
+```

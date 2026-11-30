@@ -1,0 +1,180 @@
+---
+title: Smart meter archetypes (data preparation)
+jupyter: imageable-labeling-platform
+date: 2026-11-15
+execute:
+    warning: false
+---
+In this notebook we prepare the two tables of the method of Ang, Berzolla and Reinhart (2023), which `method.qmd` explains:
+
+1. The 96-hour load profiles that we cluster. The authors had smart meter data for 398 homes in Evanston and Des Plaines (Illinois), and they did not have permission to share it. We use the simulated load profiles of the ResStock dwelling units of Boston instead.
+2. The features that the classifier uses to predict the cluster of a building: building characteristics and socioeconomic data. We build them twice, once for the ResStock units, which train the classifier, and once for the Imageable Boston buildings, which the classifier labels.
+
+### Opening the data
+
+Every public file is downloaded once into `data/`. ResStock is the 2025 release 1 of NREL, simulated with the actual weather of 2018. The hourly electricity of the Boston units comes from our Explorer run `/projects/sdpl_model_training/2026_11_15_archetype_classification_ang_et_al`, which downloaded the 15-minute file of each unit (about 7 GB) and summed it to hours.
+
+```{python}
+from pathlib import Path
+import pandas as pd
+import geopandas as gpd
+import matplotlib.pyplot as plt
+from src.public_data import download_if_missing
+from src.load_profiles import (
+    daily_mean_temperature,
+    coldest_and_hottest_fridays_and_saturdays,
+    hourly_profiles,
+    remove_baseload,
+    scale_from_zero_to_one,
+)
+from src.building_features import resstock_features, boston_features, FEATURES
+from src.boston_buildings import (
+    read_assessment,
+    residential_parcels,
+    id_of_polygon_under_each_footprint,
+    read_block_group_income,
+)
+
+EXPERIMENT_PATH = Path("/Users/legariapena.j/Documents/imageable-labeling-platform/notebooks/2026_11_15_archetype_classification_ang_et_al")
+DATA_PATH = EXPERIMENT_PATH/"data"
+SRC_DATA_PATH = Path("/Users/legariapena.j/Library/CloudStorage/GoogleDrive-legariapena.j@husky.neu.edu/Shared drives/Cool and Carbon Free Africa/Building Image Datasets/data")
+BOSTON_FOOTPRINTS_PATH = SRC_DATA_PATH/"boston"/"footprints"/"labelled_buildings_meters.geojson"
+
+RESSTOCK_URL = "https://oedi-data-lake.s3.amazonaws.com/nrel-pds-building-stock/end-use-load-profiles-for-us-building-stock/2025/resstock_amy2018_release_1"
+RESSTOCK_METADATA_PATH = download_if_missing(f"{RESSTOCK_URL}/metadata_and_annual_results/by_state/full/parquet/state=MA/MA_upgrade0.parquet", DATA_PATH/"resstock"/"MA_upgrade0.parquet")
+SUFFOLK_WEATHER_PATH = download_if_missing(f"{RESSTOCK_URL}/weather/state=MA/G2500250_2018.csv", DATA_PATH/"resstock"/"G2500250_2018.csv")
+HOURLY_ELECTRICITY_PATH = DATA_PATH/"resstock"/"resstock_hourly_electricity_2018.parquet"
+
+ASSESSMENT_PATH = download_if_missing("https://data.boston.gov/dataset/e02c44d2-3c64-459c-8fe2-e1ce5f38a035/resource/ee73430d-96c0-423e-ad21-c4cfb54c8961/download/fy2026-property-assessment-data_rev.csv", DATA_PATH/"boston"/"fy2026-property-assessment-data_rev.csv")
+PARCELS_PATH = download_if_missing("https://data.boston.gov/dataset/d0fe512c-80bd-4ed7-8582-c6ec38aedfa0/resource/604803df-39f0-4c4d-aced-90ec456008c4/download/parcels_2025.zip", DATA_PATH/"boston"/"parcels_2025.zip")
+INCOME_PATH = download_if_missing("https://www2.census.gov/programs-surveys/acs/summary_file/2022/table-based-SF/data/5YRData/acsdt5y2022-b19013.dat", DATA_PATH/"census"/"acsdt5y2022-b19013.dat")
+BLOCK_GROUPS_PATH = download_if_missing("https://www2.census.gov/geo/tiger/TIGER2022/BG/tl_2022_25_bg.zip", DATA_PATH/"census"/"tl_2022_25_bg.zip")
+
+LOAD_PROFILES_PATH = DATA_PATH/"load_profiles.csv"
+RESSTOCK_FEATURES_PATH = DATA_PATH/"resstock_features.csv"
+BOSTON_BUILDINGS_PATH = DATA_PATH/"boston_buildings.gpkg"
+```
+
+### The ResStock dwelling units of Boston
+
+ResStock samples dwelling units, not buildings, to represent the housing stock of each region. The five census areas (PUMAs) that cover the city of Boston hold 1,154 units. We keep the occupied ones, because a vacant unit has no occupants and no behavior to cluster. We also drop the two mobile homes, because the classifier only labels the residential building types of the Boston assessment.
+
+```{python}
+BOSTON_PUMAS = ["G25003301", "G25003302", "G25003303", "G25003304", "G25003305"]
+
+metadata = pd.read_parquet(RESSTOCK_METADATA_PATH)
+boston_units = metadata[
+    metadata["in.puma"].isin(BOSTON_PUMAS)
+    & (metadata["in.vacancy_status"] == "Occupied")
+    & (metadata["in.geometry_building_type_recs"] != "Mobile Home")
+]
+
+print(f"There are {len(boston_units)} occupied dwelling units of Boston in ResStock.")
+```
+
+### The coldest and the hottest Friday and Saturday
+
+The authors took the two consecutive coldest days and the two consecutive hottest days of 2017, a Friday and a Saturday each time. We take the Friday and Saturday with the lowest and with the highest mean temperature of 2018 in Suffolk County, from the weather file that ResStock used.
+
+```{python}
+weather = pd.read_csv(SUFFOLK_WEATHER_PATH)
+daily_temperature = daily_mean_temperature(weather)
+selected_days = coldest_and_hottest_fridays_and_saturdays(weather)
+
+figure, axis = plt.subplots(figsize = (10, 3))
+axis.plot(daily_temperature.index, daily_temperature, color = "grey", linewidth = 0.8)
+axis.scatter(selected_days[:2], daily_temperature.loc[selected_days[:2]], color = "#1f77b4", zorder = 3, label = "coldest Friday and Saturday")
+axis.scatter(selected_days[2:], daily_temperature.loc[selected_days[2:]], color = "#d62728", zorder = 3, label = "hottest Friday and Saturday")
+axis.set_ylabel("Daily mean temperature (°C)")
+axis.legend(frameon = False)
+axis.spines[["top", "right"]].set_visible(False)
+plt.show()
+
+pd.DataFrame({
+    "day": [day.strftime("%A %d %B %Y") for day in selected_days],
+    "mean temperature (°C)": daily_temperature.loc[selected_days].round(1).to_numpy(),
+})
+```
+
+### The load profiles
+
+A profile has 96 hours: the coldest Friday and Saturday, then the hottest Friday and Saturday. Each value is the electricity of that hour in kWh, which is also the mean power of the hour in kW.
+
+The authors then removed the baseload: they subtracted from every hour the lowest hour of its day. The lowest hour stands for the devices that are always on, such as the refrigerator, so what is left is the use that depends on the occupants. Finally they scaled every profile between 0 and 1, so that the clusters compare the shape of the profiles, not their size.
+
+```{python}
+hourly_electricity = pd.read_parquet(HOURLY_ELECTRICITY_PATH)
+hourly_electricity = hourly_electricity[hourly_electricity["bldg_id"].isin(boston_units["bldg_id"])]
+
+measured_profiles = hourly_profiles(hourly_electricity, selected_days)
+load_profiles = scale_from_zero_to_one(remove_baseload(measured_profiles)).dropna()
+load_profiles.to_csv(LOAD_PROFILES_PATH)
+
+example_unit = load_profiles.index[0]
+figure, (measured_axis, processed_axis) = plt.subplots(1, 2, figsize = (11, 3), sharex = True)
+measured_axis.plot(measured_profiles.loc[example_unit].to_numpy(), color = "black", linewidth = 1)
+measured_axis.set_ylabel("Electricity (kWh per hour)")
+measured_axis.set_title("Measured", loc = "left")
+processed_axis.plot(load_profiles.loc[example_unit].to_numpy(), color = "black", linewidth = 1)
+processed_axis.set_ylabel("Normalized load")
+processed_axis.set_title("Baseload removed and scaled", loc = "left")
+for axis in (measured_axis, processed_axis):
+    axis.axvspan(0, 48, color = "#1f77b4", alpha = 0.08)
+    axis.axvspan(48, 96, color = "#d62728", alpha = 0.08)
+    axis.set_xlabel("Hour of the profile")
+    axis.spines[["top", "right"]].set_visible(False)
+plt.tight_layout()
+plt.show()
+
+print(f"There are {len(load_profiles)} load profiles of 96 hours. The plots show unit {example_unit}: blue is winter, red is summer.")
+```
+
+### The features of the ResStock units
+
+The authors predicted the cluster from the tax assessor data of each building and the census data of its block group. ResStock gives each unit similar fields, and `method.qmd` lists how each one matches a feature of the paper.
+
+```{python}
+resstock_unit_features = resstock_features(boston_units).loc[load_profiles.index]
+resstock_unit_features.to_csv(RESSTOCK_FEATURES_PATH)
+
+resstock_unit_features.describe().T.round(2)
+```
+
+### The features of the Boston buildings
+
+The buildings to label are the 10,000 Imageable Boston buildings, the same as in the Salazar-Miranda folder. We give each footprint the assessment of the parcel under it, and the median household income of the block group under it. We keep the residential parcels: one-, two-, three- and four-to-six-family buildings, apartment buildings and condominium buildings.
+
+```{python}
+footprints = gpd.read_file(BOSTON_FOOTPRINTS_PATH)
+footprints["building_id"] = [f"building_{i + 1}" for i in range(len(footprints))]
+
+parcels = gpd.read_file(f"zip://{PARCELS_PATH}")
+block_groups = gpd.read_file(f"zip://{BLOCK_GROUPS_PATH}")
+assessment = read_assessment(ASSESSMENT_PATH)
+
+footprints["GIS_ID"] = id_of_polygon_under_each_footprint(footprints, parcels, "MAP_PAR_ID")
+footprints["GEOID"] = id_of_polygon_under_each_footprint(footprints, block_groups, "GEOID")
+
+parcel_features = residential_parcels(assessment)
+block_group_income = read_block_group_income(INCOME_PATH)
+
+boston_buildings = footprints[footprints["GIS_ID"].isin(parcel_features.index)].copy()
+boston_buildings = boston_buildings.join(parcel_features, on = "GIS_ID")
+boston_buildings["median_household_income"] = boston_buildings["GEOID"].map(block_group_income)
+boston_buildings = pd.concat([
+    boston_buildings[["building_id", "LU", "height_meters", "geometry"]],
+    boston_features(boston_buildings),
+], axis = 1)
+boston_buildings.to_file(BOSTON_BUILDINGS_PATH)
+
+print(f"{len(boston_buildings)} of the {len(footprints)} footprints stand on a residential parcel.")
+pd.DataFrame({
+    "buildings": boston_buildings["LU"].value_counts(),
+})
+```
+
+Some features are missing, mostly for four-to-six-family and apartment buildings, whose assessment rows leave bedrooms, air conditioning and heating empty. The authors filled the missing values of the test buildings with the median of a numerical feature and the most common value of a categorical one, and we do the same in `model_test.qmd`.
+
+```{python}
+(100*boston_buildings[FEATURES].isna().mean()).round(1).rename("missing (%)").to_frame()
+```

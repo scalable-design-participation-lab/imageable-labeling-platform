@@ -1,0 +1,95 @@
+---
+title: Missing middle housing (method)
+date: 2026-11-15
+---
+Salazar-Miranda, A., & Talen, E. (2026). Mapping the Missing Middle: AI-Based Detection of Mid-Density Housing. *Journal of the American Planning Association*. <https://doi.org/10.1080/01944363.2026.2736719>. Code and data: <https://github.com/ariannasm/missing-middle-housing>, cloned in `data/missing-middle-housing/`.
+
+This folder has four notebooks. This one explains the method. Then:
+
+1. `data_preparation.qmd` builds the Street View images that train and test the classifier.
+2. `model_training.qmd` shows how the classifier trained.
+3. `model_test.qmd` tests the classifier on the test images of the paper, and then classifies the Imageable Boston buildings.
+
+### The perspective: housing form
+
+The paper classifies buildings by their architectural form, as seen from the street: how the dwelling units of a building are attached and stacked. Height enters through that form: the typologies sit between single-family homes and high-rise buildings, and the stacked types put their units one above the other.
+
+*Missing middle housing* is the name for the mid-density housing types between single-family homes and large apartment buildings: duplexes, triplexes, fourplexes, courtyard buildings and townhouses. Dan Parolek made the term popular in his 2020 book, where he described it as gentle density. These types were common before World War II, and regulation, finance and the market pushed them out of new construction afterwards.
+
+For the authors, physical form defines middle housing, not the number of units. People experience the massing, the frontage, the height, the entrances and the relation of the building to the street, not the unit count. These features are also visible in images, whereas parcel records and the census do not record them.
+
+### The problem the classification solves
+
+Middle housing is at the center of zoning reform in U.S. cities. Its advocates say it can ease housing shortages, improve affordability and support walkable neighborhoods. Chicago, for example, started a Missing Middle Infill Housing Initiative in 2024 that offers city lots for $1 and subsidies to build 2- to 6-unit buildings.
+
+But nobody knew how much middle housing a city has, where it is, or which types. The existing sources do not answer that:
+
+1. The census counts structures by number of units, and only for aggregated areas.
+2. Parcel records and real estate platforms classify buildings by size or use. They can say that a building has 3 units, but not whether it is a stacked triplex or a converted single-family home, or whether a building is a courtyard building or a conventional apartment.
+
+So the classification answers a need of planning: reforms, anti-deconversion rules and infill programs were moving forward without an inventory of the buildings they act on. The authors needed a building-level, citywide inventory of middle housing by form.
+
+### The typologies
+
+The authors took the typology of missingmiddlehousing.com, adapted it to Chicago with references on Chicago vernacular housing, and kept seven of its nine middle housing categories. They dropped the cottage court and the live-work building, which are rare in Chicago. An eighth class, Other, holds every remaining building, from single-family homes to commercial and industrial buildings.
+
+The seven types are the ways of attaching dwelling units: side by side with individual front entries, stacked with a shared front entry, around shared circulation, or around a courtyard. The paper describes two of them with visible features: side-by-side duplexes have units arranged horizontally with separate entrances, and stacked duplexes, triplexes and fourplexes have units stacked vertically that share a common entry. The full criteria are in their Supplemental Table 1.
+
+| Class in their files | Typology |
+|---|---|
+| `Duplex` | stacked duplex |
+| `Side_by_Side_Duplex` | side-by-side duplex |
+| `Stacked_Triplex` | stacked triplex |
+| `Stacked_Fourplex` | stacked fourplex |
+| `Multiplex` | multiplex |
+| `Courtyard_building` | courtyard building |
+| `Town_house` | townhouse |
+| `Other` | every other building |
+
+To check that the visual labels match real building types, the authors compared the shares per census tract with assessor records (CoreLogic). The correlation was 0.81 for duplexes, 0.84 for triplexes and 0.65 for multiplexes.
+
+### The data
+
+The model only uses Google Street View images:
+
+1. They sampled points every 50 m along the OpenStreetMap streets of Chicago, about 186,000 locations.
+2. At each location they downloaded four 400 × 400 pixel images, at the headings 0°, 90°, 180° and 270°.
+3. They kept the two headings that look at the facades, perpendicular to the street, and dropped the two that look along it.
+
+The images were taken between 2007 and 2023, so the result is a cross-section of the housing stock, not a measure of change.
+
+### The model
+
+A research assistant drew a box around every visible facade in 3,912 images (5,847 boxes) and gave each box one of the eight classes. They oversampled the rare types (courtyards, side-by-side duplexes and stacked fourplexes were about 6 % of the detected buildings), and drew images from across the city. They split the images 80/10/10 into training, validation and test sets.
+
+They trained a YOLOv9-c object detector. For every image it draws a box around each building and gives the box a probability for each of the eight classes. On the held-out test images it told middle housing from other buildings 94 % of the time, and it found the exact class 81 % of the time. When it was wrong, it usually confused one middle housing type with another, for example a stacked triplex with a duplex.
+
+### The measure
+
+From the probabilities the authors built two building-level measures:
+
+1. The most probable class. The building is middle housing if that class is one of the seven typologies.
+2. The probability of middle housing, 1 minus the probability of Other.
+
+Then they averaged both measures per census tract, and computed the share of each typology per tract.
+
+In Chicago, 37.7 % of the detected buildings were middle housing. Duplexes were the most common type (36 %), then townhouses (21 %) and multiplexes (17 %). Middle housing peaks 3 to 4 miles from the Loop. It is more common in tracts with more renters, more college-educated residents and higher home values, and 31 % of the buildings in single-family zones are middle housing that could not be rebuilt under the current zoning.
+
+### What the classification sees, and what it does not
+
+The labels come from the facade, not from an inspection of the dwelling units. So:
+
+1. A building that was deconverted into a single-family home keeps its middle housing facade, and the model still calls it middle housing.
+2. The model does not see the condition of a building, or whether it is vacant.
+3. The typology is a U.S. vernacular typology, adapted to Chicago.
+
+The measure is a classification of built form, not of current use.
+
+### What we do here
+
+The repository does not include the images, the boxes of the research assistant, or the trained detector. It includes the file names of the labelled images, the research assistant's labels for the test images (`validations_model2.csv`), and the predictions of the detector for 783,838 Chicago buildings (`per_building_mm_probs.csv`, downloaded from the link in their README). So we change two things:
+
+1. We train a classifier of whole images, not a detector. We use YOLO11, the architecture of their robustness check, in its classification form. The label of an image is the typology that their detector gave every building in it, and we only keep images where the detector saw a single typology.
+2. We classify the Imageable photos of Boston, which show one building each.
+
+We keep the eight classes, the Street View images of the paper (same panoramas, headings and size), and both building-level measures. We test the classifier on the test images of the paper with the labels of the research assistant. In Boston we compare the classes with the land use codes of the building footprints (one-, two-, three- and four-or-more family), as the authors compared their shares with assessor records.

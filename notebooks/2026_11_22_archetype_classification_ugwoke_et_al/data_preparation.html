@@ -1,0 +1,1321 @@
+<!DOCTYPE html>
+<html xmlns="http://www.w3.org/1999/xhtml" lang="en" xml:lang="en"><head>
+
+<meta charset="utf-8">
+<meta name="generator" content="quarto-1.10.18">
+
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=yes">
+
+<meta name="author" content="Uriel Legaria">
+<meta name="dcterms.date" content="2026-11-22">
+
+<title>House styles of Boston (data preparation)</title>
+<style>
+/* Default styles provided by pandoc.
+** See https://pandoc.org/MANUAL.html#variables-for-html for config info.
+*/
+span.smallcaps{font-variant: small-caps;}
+div.columns{display: flex; gap: 1.5em;}
+div.column{flex: auto;}
+@media screen {
+div.columns{gap: min(4vw, 1.5em);}
+div.column{overflow-x: auto;}
+}
+div.hanging-indent{margin-left: 1.5em; text-indent: -1.5em;}
+ul.task-list{list-style: none;}
+ul.task-list li input[type="checkbox"] {
+  width: 0.8em;
+  margin: 0 0.8em 0.2em -1em; /* quarto-specific, see https://github.com/quarto-dev/quarto-cli/issues/4556 */ 
+  vertical-align: middle;
+}
+/* CSS for syntax highlighting */
+html { -webkit-text-size-adjust: 100%; }
+pre > code.sourceCode { white-space: pre; position: relative; }
+pre > code.sourceCode > span { display: inline-block; line-height: 1.25; }
+pre > code.sourceCode > span:empty { height: 1.2em; }
+.sourceCode { overflow: visible; }
+code.sourceCode > span { color: inherit; text-decoration: inherit; }
+div.sourceCode { margin: 1em 0; }
+pre.sourceCode { margin: 0; }
+@media screen {
+div.sourceCode { overflow: auto; }
+}
+@media print {
+pre > code.sourceCode { white-space: pre-wrap; }
+pre > code.sourceCode > span { text-indent: -5em; padding-left: 5em; }
+}
+pre.numberSource code
+  { counter-reset: source-line 0; }
+pre.numberSource code > span
+  { position: relative; left: -4em; counter-increment: source-line; }
+pre.numberSource code > span > a:first-child::before
+  { content: counter(source-line);
+    position: relative; left: -1em; text-align: right; vertical-align: baseline;
+    border: none; display: inline-block;
+    -webkit-touch-callout: none; -webkit-user-select: none;
+    -khtml-user-select: none; -moz-user-select: none;
+    -ms-user-select: none; user-select: none;
+    padding: 0 4px; width: 4em;
+  }
+pre.numberSource { margin-left: 3em;  padding-left: 4px; }
+div.sourceCode
+  {   }
+@media screen {
+pre > code.sourceCode > span > a:first-child::before { text-decoration: underline; }
+}
+</style>
+
+
+<script src="https://cdn.jsdelivr.net/npm/jquery@3.5.1/dist/jquery.min.js" integrity="sha384-ZvpUoO/+PpLXR1lu4jmpXWu80pZlYUAfxl5NsBMWOEPSjUn/6Z/hRTt8+pR6L4N2" crossorigin="anonymous"></script><script src="data_preparation_files/libs/clipboard/clipboard.min.js"></script>
+<script src="data_preparation_files/libs/quarto-html/quarto.js" type="module"></script>
+<script src="data_preparation_files/libs/quarto-html/tabsets/tabsets.js" type="module"></script>
+<script src="data_preparation_files/libs/quarto-html/popper.min.js"></script>
+<script src="data_preparation_files/libs/quarto-html/tippy.umd.min.js"></script>
+<script src="data_preparation_files/libs/quarto-html/anchor.min.js"></script>
+<link href="data_preparation_files/libs/quarto-html/tippy.css" rel="stylesheet">
+<link href="data_preparation_files/libs/quarto-html/quarto-syntax-highlighting-64a204ab8560d761af7679ceaba22944.css" rel="stylesheet" id="quarto-text-highlighting-styles">
+<script src="data_preparation_files/libs/bootstrap/bootstrap.min.js"></script>
+<link href="data_preparation_files/libs/bootstrap/bootstrap-icons.css" rel="stylesheet">
+<link href="data_preparation_files/libs/bootstrap/bootstrap-917079515d91bccb85b543faf8aa8bb6.min.css" rel="stylesheet" append-hash="true" id="quarto-bootstrap" data-mode="light">
+<script src="https://cdn.jsdelivr.net/npm/requirejs@2.3.6/require.min.js" integrity="sha384-c9c+LnTbwQ3aujuU7ULEPVvgLs+Fn6fJUvIGTsuu1ZcCf11fiEubah0ttpca4ntM sha384-6V1/AdqZRWk1KAlWbKBlGhN7VG4iE/yAZcO6NZPMF8od0vukrvr0tg4qY6NSrItx" crossorigin="anonymous"></script>
+
+<script type="application/javascript">define('jquery', [],function() {return window.jQuery;})</script>
+
+
+</head>
+
+<body class="fullcontent quarto-light">
+
+<div id="quarto-content" class="page-columns page-rows-contents page-layout-article">
+
+<main class="content" id="quarto-document-content">
+
+<header id="title-block-header" class="quarto-title-block default">
+<div class="quarto-title">
+<h1 class="title">House styles of Boston (data preparation)</h1>
+</div>
+
+
+
+<div class="quarto-title-meta">
+
+    <div>
+    <div class="quarto-title-meta-heading">Author</div>
+    <div class="quarto-title-meta-contents">
+             <p>Uriel Legaria </p>
+          </div>
+  </div>
+    
+    <div>
+    <div class="quarto-title-meta-heading">Published</div>
+    <div class="quarto-title-meta-contents">
+      <p class="date">November 22, 2026</p>
+    </div>
+  </div>
+  
+    
+  </div>
+  
+
+
+</header>
+
+
+<p>In this notebook I give each of the 10,000 Imageable Boston buildings the style of its house, and I compute the 20 inputs of the classifier. The style is the attribute <code>BLDG_TYPE</code> of the Property Assessment of the City of Boston. <code>method.qmd</code> describes every dataset.</p>
+<section id="opening-the-data" class="level3">
+<h3 class="anchored" data-anchor-id="opening-the-data">Opening the data</h3>
+<div id="e854211b" class="cell" data-execution_count="1">
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb1"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb1-1"><a href="#cb1-1" aria-hidden="true" tabindex="-1"></a><span class="im">from</span> pathlib <span class="im">import</span> Path</span>
+<span id="cb1-2"><a href="#cb1-2" aria-hidden="true" tabindex="-1"></a><span class="im">import</span> os</span>
+<span id="cb1-3"><a href="#cb1-3" aria-hidden="true" tabindex="-1"></a><span class="im">import</span> pandas <span class="im">as</span> pd</span>
+<span id="cb1-4"><a href="#cb1-4" aria-hidden="true" tabindex="-1"></a><span class="im">import</span> geopandas <span class="im">as</span> gpd</span>
+<span id="cb1-5"><a href="#cb1-5" aria-hidden="true" tabindex="-1"></a><span class="im">from</span> src.public_data <span class="im">import</span> download_if_missing</span>
+<span id="cb1-6"><a href="#cb1-6" aria-hidden="true" tabindex="-1"></a><span class="im">from</span> src.boston_assessment <span class="im">import</span> read_assessment, get_houses, get_id_of_polygon_under_each_footprint</span>
+<span id="cb1-7"><a href="#cb1-7" aria-hidden="true" tabindex="-1"></a><span class="im">from</span> src.imageable_features <span class="im">import</span> read_imageable_results, MATERIALS</span>
+<span id="cb1-8"><a href="#cb1-8" aria-hidden="true" tabindex="-1"></a><span class="im">from</span> src.sociodemographics <span class="im">import</span> download_block_group_variables, get_sociodemographic_characteristics</span>
+<span id="cb1-9"><a href="#cb1-9" aria-hidden="true" tabindex="-1"></a><span class="im">from</span> src.style_training <span class="im">import</span> MIN_HOUSES_PER_STYLE</span>
+<span id="cb1-10"><a href="#cb1-10" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb1-11"><a href="#cb1-11" aria-hidden="true" tabindex="-1"></a><span class="co">#Folder of this experiment, where the downloads and the results go</span></span>
+<span id="cb1-12"><a href="#cb1-12" aria-hidden="true" tabindex="-1"></a>EXPERIMENT_PATH <span class="op">=</span> Path(<span class="st">"/Users/legariapena.j/Documents/imageable-labeling-platform/notebooks/2026_11_22_archetype_classification_ugwoke_et_al"</span>)</span>
+<span id="cb1-13"><a href="#cb1-13" aria-hidden="true" tabindex="-1"></a>DATA_PATH <span class="op">=</span> EXPERIMENT_PATH<span class="op">/</span><span class="st">"data"</span></span>
+<span id="cb1-14"><a href="#cb1-14" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb1-15"><a href="#cb1-15" aria-hidden="true" tabindex="-1"></a><span class="co">#Folder of the Imageable Boston buildings on the Drive</span></span>
+<span id="cb1-16"><a href="#cb1-16" aria-hidden="true" tabindex="-1"></a>BOSTON_PATH <span class="op">=</span> Path(<span class="st">"/Users/legariapena.j/Library/CloudStorage/GoogleDrive-legariapena.j@husky.neu.edu/Shared drives/Cool and Carbon Free Africa/Building Image Datasets/data/boston"</span>)</span>
+<span id="cb1-17"><a href="#cb1-17" aria-hidden="true" tabindex="-1"></a><span class="co">#Geojson with the 10,000 Imageable Boston footprints</span></span>
+<span id="cb1-18"><a href="#cb1-18" aria-hidden="true" tabindex="-1"></a>BOSTON_FOOTPRINTS_PATH <span class="op">=</span> BOSTON_PATH<span class="op">/</span><span class="st">"footprints"</span><span class="op">/</span><span class="st">"labelled_buildings_meters.geojson"</span></span>
+<span id="cb1-19"><a href="#cb1-19" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb1-20"><a href="#cb1-20" aria-hidden="true" tabindex="-1"></a><span class="co">#Property Assessment of the City of Boston, fiscal year 2026 (https://data.boston.gov/dataset/property-assessment)</span></span>
+<span id="cb1-21"><a href="#cb1-21" aria-hidden="true" tabindex="-1"></a>ASSESSMENT_PATH <span class="op">=</span> download_if_missing(</span>
+<span id="cb1-22"><a href="#cb1-22" aria-hidden="true" tabindex="-1"></a>    url <span class="op">=</span> <span class="st">"https://data.boston.gov/dataset/e02c44d2-3c64-459c-8fe2-e1ce5f38a035/resource/ee73430d-96c0-423e-ad21-c4cfb54c8961/download/fy2026-property-assessment-data_rev.csv"</span>,</span>
+<span id="cb1-23"><a href="#cb1-23" aria-hidden="true" tabindex="-1"></a>    path <span class="op">=</span> DATA_PATH<span class="op">/</span><span class="st">"boston"</span><span class="op">/</span><span class="st">"fy2026-property-assessment-data_rev.csv"</span></span>
+<span id="cb1-24"><a href="#cb1-24" aria-hidden="true" tabindex="-1"></a>)</span>
+<span id="cb1-25"><a href="#cb1-25" aria-hidden="true" tabindex="-1"></a><span class="co">#Parcels of Boston, 2025 (https://data.boston.gov/dataset/parcels-2025)</span></span>
+<span id="cb1-26"><a href="#cb1-26" aria-hidden="true" tabindex="-1"></a>PARCELS_PATH <span class="op">=</span> download_if_missing(</span>
+<span id="cb1-27"><a href="#cb1-27" aria-hidden="true" tabindex="-1"></a>    url <span class="op">=</span> <span class="st">"https://data.boston.gov/dataset/d0fe512c-80bd-4ed7-8582-c6ec38aedfa0/resource/604803df-39f0-4c4d-aced-90ec456008c4/download/parcels_2025.zip"</span>,</span>
+<span id="cb1-28"><a href="#cb1-28" aria-hidden="true" tabindex="-1"></a>    path <span class="op">=</span> DATA_PATH<span class="op">/</span><span class="st">"boston"</span><span class="op">/</span><span class="st">"parcels_2025.zip"</span></span>
+<span id="cb1-29"><a href="#cb1-29" aria-hidden="true" tabindex="-1"></a>)</span>
+<span id="cb1-30"><a href="#cb1-30" aria-hidden="true" tabindex="-1"></a><span class="co">#Census block groups of Massachusetts, 2022</span></span>
+<span id="cb1-31"><a href="#cb1-31" aria-hidden="true" tabindex="-1"></a>BLOCK_GROUPS_PATH <span class="op">=</span> download_if_missing(</span>
+<span id="cb1-32"><a href="#cb1-32" aria-hidden="true" tabindex="-1"></a>    url <span class="op">=</span> <span class="st">"https://www2.census.gov/geo/tiger/TIGER2022/BG/tl_2022_25_bg.zip"</span>,</span>
+<span id="cb1-33"><a href="#cb1-33" aria-hidden="true" tabindex="-1"></a>    path <span class="op">=</span> DATA_PATH<span class="op">/</span><span class="st">"census"</span><span class="op">/</span><span class="st">"tl_2022_25_bg.zip"</span></span>
+<span id="cb1-34"><a href="#cb1-34" aria-hidden="true" tabindex="-1"></a>)</span>
+<span id="cb1-35"><a href="#cb1-35" aria-hidden="true" tabindex="-1"></a><span class="co">#ACS 2022 variables of the Suffolk County block groups, downloaded once from the Census API</span></span>
+<span id="cb1-36"><a href="#cb1-36" aria-hidden="true" tabindex="-1"></a>SOCIODEMOGRAPHICS_PATH <span class="op">=</span> DATA_PATH<span class="op">/</span><span class="st">"census"</span><span class="op">/</span><span class="st">"suffolk_block_groups_acs_2022.csv"</span></span>
+<span id="cb1-37"><a href="#cb1-37" aria-hidden="true" tabindex="-1"></a><span class="co">#Table that this notebook saves</span></span>
+<span id="cb1-38"><a href="#cb1-38" aria-hidden="true" tabindex="-1"></a>BOSTON_BUILDINGS_PATH <span class="op">=</span> DATA_PATH<span class="op">/</span><span class="st">"boston_buildings.gpkg"</span></span>
+<span id="cb1-39"><a href="#cb1-39" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb1-40"><a href="#cb1-40" aria-hidden="true" tabindex="-1"></a>CENSUS_KEY <span class="op">=</span> os.environ.get(<span class="st">"CENSUS_KEY"</span>)</span>
+<span id="cb1-41"><a href="#cb1-41" aria-hidden="true" tabindex="-1"></a>MASSACHUSETTS_METERS_CRS <span class="op">=</span> <span class="st">"EPSG:26986"</span></span>
+<span id="cb1-42"><a href="#cb1-42" aria-hidden="true" tabindex="-1"></a>pd.set_option(<span class="st">"display.max_colwidth"</span>, <span class="va">None</span>)</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+</div>
+</section>
+<section id="the-property-assessment" class="level3">
+<h3 class="anchored" data-anchor-id="the-property-assessment">The Property Assessment</h3>
+<p>This is the table of the City of Boston. It has one row per parcel, and one more row per unit of a condominium. These are the attributes I use, for the first 5 rows.</p>
+<div id="ddd06084" class="cell" data-execution_count="2">
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb2"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb2-1"><a href="#cb2-1" aria-hidden="true" tabindex="-1"></a>assessment <span class="op">=</span> read_assessment(ASSESSMENT_PATH)</span>
+<span id="cb2-2"><a href="#cb2-2" aria-hidden="true" tabindex="-1"></a><span class="bu">print</span>(<span class="ss">f"The table has </span><span class="sc">{</span><span class="bu">len</span>(assessment)<span class="sc">}</span><span class="ss"> rows and </span><span class="sc">{</span><span class="bu">len</span>(assessment.columns)<span class="sc">}</span><span class="ss"> attributes."</span>)</span>
+<span id="cb2-3"><a href="#cb2-3" aria-hidden="true" tabindex="-1"></a>assessment[[<span class="st">"GIS_ID"</span>, <span class="st">"LU"</span>, <span class="st">"BLDG_TYPE"</span>, <span class="st">"YR_BUILT"</span>, <span class="st">"RES_FLOOR"</span>, <span class="st">"TT_RMS"</span>, <span class="st">"BED_RMS"</span>, <span class="st">"FULL_BTH"</span>, <span class="st">"KITCHENS"</span>, <span class="st">"LIVING_AREA"</span>]].head(<span class="dv">5</span>)</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<div class="cell-output cell-output-stdout">
+<pre><code>The table has 184552 rows and 67 attributes.</code></pre>
+</div>
+<div class="cell-output cell-output-display" data-execution_count="2">
+<div>
+
+
+<table class="dataframe caption-top table table-sm table-striped small" data-border="1">
+<thead>
+<tr class="header">
+<th data-quarto-table-cell-role="th"></th>
+<th data-quarto-table-cell-role="th">GIS_ID</th>
+<th data-quarto-table-cell-role="th">LU</th>
+<th data-quarto-table-cell-role="th">BLDG_TYPE</th>
+<th data-quarto-table-cell-role="th">YR_BUILT</th>
+<th data-quarto-table-cell-role="th">RES_FLOOR</th>
+<th data-quarto-table-cell-role="th">TT_RMS</th>
+<th data-quarto-table-cell-role="th">BED_RMS</th>
+<th data-quarto-table-cell-role="th">FULL_BTH</th>
+<th data-quarto-table-cell-role="th">KITCHENS</th>
+<th data-quarto-table-cell-role="th">LIVING_AREA</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<th data-quarto-table-cell-role="th">0</th>
+<td>0100001000</td>
+<td>R3</td>
+<td>RE - Row End</td>
+<td>1900.0</td>
+<td>3.0</td>
+<td>12.0</td>
+<td>6.0</td>
+<td>3.0</td>
+<td>3.0</td>
+<td>2202.0</td>
+</tr>
+<tr class="even">
+<th data-quarto-table-cell-role="th">1</th>
+<td>0100002000</td>
+<td>R3</td>
+<td>RM - Row Middle</td>
+<td>1920.0</td>
+<td>3.0</td>
+<td>9.0</td>
+<td>3.0</td>
+<td>3.0</td>
+<td>3.0</td>
+<td>2307.0</td>
+</tr>
+<tr class="odd">
+<th data-quarto-table-cell-role="th">2</th>
+<td>0100003000</td>
+<td>R3</td>
+<td>RM - Row Middle</td>
+<td>1905.0</td>
+<td>3.0</td>
+<td>13.0</td>
+<td>5.0</td>
+<td>3.0</td>
+<td>3.0</td>
+<td>2268.0</td>
+</tr>
+<tr class="even">
+<th data-quarto-table-cell-role="th">3</th>
+<td>0100004000</td>
+<td>R3</td>
+<td>RM - Row Middle</td>
+<td>1900.0</td>
+<td>3.0</td>
+<td>11.0</td>
+<td>5.0</td>
+<td>3.0</td>
+<td>3.0</td>
+<td>2028.0</td>
+</tr>
+<tr class="odd">
+<th data-quarto-table-cell-role="th">4</th>
+<td>0100005000</td>
+<td>R3</td>
+<td>RE - Row End</td>
+<td>1900.0</td>
+<td>3.0</td>
+<td>13.0</td>
+<td>6.0</td>
+<td>3.0</td>
+<td>3.0</td>
+<td>2546.0</td>
+</tr>
+</tbody>
+</table>
+
+</div>
+</div>
+</div>
+<p>The class is the attribute <code>BLDG_TYPE</code>. These are its 5 most common values for each residential land use.</p>
+<div id="6eb1db05" class="cell" data-execution_count="3">
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb4"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb4-1"><a href="#cb4-1" aria-hidden="true" tabindex="-1"></a>LAND_USE_NAMES <span class="op">=</span> {</span>
+<span id="cb4-2"><a href="#cb4-2" aria-hidden="true" tabindex="-1"></a>    <span class="st">"R1"</span>: <span class="st">"R1, one family"</span>,</span>
+<span id="cb4-3"><a href="#cb4-3" aria-hidden="true" tabindex="-1"></a>    <span class="st">"R2"</span>: <span class="st">"R2, two families"</span>,</span>
+<span id="cb4-4"><a href="#cb4-4" aria-hidden="true" tabindex="-1"></a>    <span class="st">"R3"</span>: <span class="st">"R3, three families"</span>,</span>
+<span id="cb4-5"><a href="#cb4-5" aria-hidden="true" tabindex="-1"></a>    <span class="st">"R4"</span>: <span class="st">"R4, four families or more"</span>,</span>
+<span id="cb4-6"><a href="#cb4-6" aria-hidden="true" tabindex="-1"></a>    <span class="st">"A"</span>: <span class="st">"A, seven units or more"</span>,</span>
+<span id="cb4-7"><a href="#cb4-7" aria-hidden="true" tabindex="-1"></a>    <span class="st">"CM"</span>: <span class="st">"CM, condominium building"</span>,</span>
+<span id="cb4-8"><a href="#cb4-8" aria-hidden="true" tabindex="-1"></a>}</span>
+<span id="cb4-9"><a href="#cb4-9" aria-hidden="true" tabindex="-1"></a>land_uses <span class="op">=</span> <span class="bu">list</span>(LAND_USE_NAMES)</span>
+<span id="cb4-10"><a href="#cb4-10" aria-hidden="true" tabindex="-1"></a>n_land_uses <span class="op">=</span> <span class="bu">len</span>(land_uses)</span>
+<span id="cb4-11"><a href="#cb4-11" aria-hidden="true" tabindex="-1"></a>rows <span class="op">=</span> []</span>
+<span id="cb4-12"><a href="#cb4-12" aria-hidden="true" tabindex="-1"></a><span class="cf">for</span> i <span class="kw">in</span> <span class="bu">range</span>(<span class="dv">0</span>, n_land_uses):</span>
+<span id="cb4-13"><a href="#cb4-13" aria-hidden="true" tabindex="-1"></a>    land_use <span class="op">=</span> land_uses[i]</span>
+<span id="cb4-14"><a href="#cb4-14" aria-hidden="true" tabindex="-1"></a>    values <span class="op">=</span> assessment.loc[assessment[<span class="st">"LU"</span>] <span class="op">==</span> land_use, <span class="st">"BLDG_TYPE"</span>].value_counts()</span>
+<span id="cb4-15"><a href="#cb4-15" aria-hidden="true" tabindex="-1"></a>    rows.append({</span>
+<span id="cb4-16"><a href="#cb4-16" aria-hidden="true" tabindex="-1"></a>        <span class="st">"land use"</span>: LAND_USE_NAMES[land_use],</span>
+<span id="cb4-17"><a href="#cb4-17" aria-hidden="true" tabindex="-1"></a>        <span class="st">"most common values of BLDG_TYPE"</span>: <span class="st">", "</span>.join(<span class="bu">list</span>(values.index[<span class="dv">0</span>:<span class="dv">5</span>])),</span>
+<span id="cb4-18"><a href="#cb4-18" aria-hidden="true" tabindex="-1"></a>    })</span>
+<span id="cb4-19"><a href="#cb4-19" aria-hidden="true" tabindex="-1"></a>pd.DataFrame(rows).set_index(<span class="st">"land use"</span>)</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<div class="cell-output cell-output-display" data-execution_count="3">
+<div>
+
+
+<table class="dataframe caption-top table table-sm table-striped small" data-border="1">
+<thead>
+<tr class="header">
+<th data-quarto-table-cell-role="th"></th>
+<th data-quarto-table-cell-role="th">most common values of BLDG_TYPE</th>
+</tr>
+<tr class="even">
+<th data-quarto-table-cell-role="th">land use</th>
+<th data-quarto-table-cell-role="th"></th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<th data-quarto-table-cell-role="th">R1, one family</th>
+<td>CL - Colonial, CP - Cape, RM - Row Middle, RN - Ranch, SD - Semi-Det</td>
+</tr>
+<tr class="even">
+<th data-quarto-table-cell-role="th">R2, two families</th>
+<td>CV - Conventional, TF - Two Fam Stack, DX - Duplex, SD - Semi-Det, RM - Row Middle</td>
+</tr>
+<tr class="odd">
+<th data-quarto-table-cell-role="th">R3, three families</th>
+<td>DK - Decker, CV - Conventional, SD - Semi-Det, RM - Row Middle, RE - Row End</td>
+</tr>
+<tr class="even">
+<th data-quarto-table-cell-role="th">R4, four families or more</th>
+<td>111 - APT 4-6 UNITS, NoBld, 121 - ROOMING HOUSE, 112 - APT 7-30 UNITS, 99 - Vacant</td>
+</tr>
+<tr class="odd">
+<th data-quarto-table-cell-role="th">A, seven units or more</th>
+<td>112 - APT 7-30 UNITS, 125 - SUBSD HOUSING S- 8, 113 - APT 31-99 UNITS, 111 - APT 4-6 UNITS, 99 - Vacant</td>
+</tr>
+<tr class="even">
+<th data-quarto-table-cell-role="th">CM, condominium building</th>
+<td>FS - Free Standing, RM - Row Middle, DK - Decker, RE - Row End, LR - Low Rise</td>
+</tr>
+</tbody>
+</table>
+
+</div>
+</div>
+</div>
+<p>For the houses of one, two and three families (R1, R2 and R3), <code>BLDG_TYPE</code> is the style of the house. For the other land uses it is the number of units (“111 - APT 4-6 UNITS”) or the height (“LR - Low Rise”). So I keep the houses only.</p>
+<div id="1fe96361" class="cell" data-execution_count="4">
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb5"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb5-1"><a href="#cb5-1" aria-hidden="true" tabindex="-1"></a>houses <span class="op">=</span> get_houses(assessment)</span>
+<span id="cb5-2"><a href="#cb5-2" aria-hidden="true" tabindex="-1"></a><span class="bu">print</span>(<span class="ss">f"Boston has </span><span class="sc">{</span><span class="bu">len</span>(houses)<span class="sc">}</span><span class="ss"> houses of one, two or three families."</span>)</span>
+<span id="cb5-3"><a href="#cb5-3" aria-hidden="true" tabindex="-1"></a>houses[[<span class="st">"LU"</span>, <span class="st">"BLDG_TYPE"</span>, <span class="st">"style"</span>, <span class="st">"dwellings"</span>, <span class="st">"RES_FLOOR"</span>, <span class="st">"rooms_per_dwelling"</span>, <span class="st">"bedrooms_per_dwelling"</span>]].head(<span class="dv">5</span>)</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<div class="cell-output cell-output-stdout">
+<pre><code>Boston has 60482 houses of one, two or three families.</code></pre>
+</div>
+<div class="cell-output cell-output-display" data-execution_count="4">
+<div>
+
+
+<table class="dataframe caption-top table table-sm table-striped small" data-border="1">
+<thead>
+<tr class="header">
+<th data-quarto-table-cell-role="th"></th>
+<th data-quarto-table-cell-role="th">LU</th>
+<th data-quarto-table-cell-role="th">BLDG_TYPE</th>
+<th data-quarto-table-cell-role="th">style</th>
+<th data-quarto-table-cell-role="th">dwellings</th>
+<th data-quarto-table-cell-role="th">RES_FLOOR</th>
+<th data-quarto-table-cell-role="th">rooms_per_dwelling</th>
+<th data-quarto-table-cell-role="th">bedrooms_per_dwelling</th>
+</tr>
+<tr class="even">
+<th data-quarto-table-cell-role="th">GIS_ID</th>
+<th data-quarto-table-cell-role="th"></th>
+<th data-quarto-table-cell-role="th"></th>
+<th data-quarto-table-cell-role="th"></th>
+<th data-quarto-table-cell-role="th"></th>
+<th data-quarto-table-cell-role="th"></th>
+<th data-quarto-table-cell-role="th"></th>
+<th data-quarto-table-cell-role="th"></th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<th data-quarto-table-cell-role="th">0100001000</th>
+<td>R3</td>
+<td>RE - Row End</td>
+<td>Row End</td>
+<td>3</td>
+<td>3.0</td>
+<td>4.000000</td>
+<td>2.000000</td>
+</tr>
+<tr class="even">
+<th data-quarto-table-cell-role="th">0100002000</th>
+<td>R3</td>
+<td>RM - Row Middle</td>
+<td>Row Middle</td>
+<td>3</td>
+<td>3.0</td>
+<td>3.000000</td>
+<td>1.000000</td>
+</tr>
+<tr class="odd">
+<th data-quarto-table-cell-role="th">0100003000</th>
+<td>R3</td>
+<td>RM - Row Middle</td>
+<td>Row Middle</td>
+<td>3</td>
+<td>3.0</td>
+<td>4.333333</td>
+<td>1.666667</td>
+</tr>
+<tr class="even">
+<th data-quarto-table-cell-role="th">0100004000</th>
+<td>R3</td>
+<td>RM - Row Middle</td>
+<td>Row Middle</td>
+<td>3</td>
+<td>3.0</td>
+<td>3.666667</td>
+<td>1.666667</td>
+</tr>
+<tr class="odd">
+<th data-quarto-table-cell-role="th">0100005000</th>
+<td>R3</td>
+<td>RE - Row End</td>
+<td>Row End</td>
+<td>3</td>
+<td>3.0</td>
+<td>4.333333</td>
+<td>2.000000</td>
+</tr>
+</tbody>
+</table>
+
+</div>
+</div>
+</div>
+<p>The style is the text of <code>BLDG_TYPE</code> after the code: “CL - Colonial” becomes “Colonial”. I also divide the rooms, bedrooms, full bathrooms and living area of a house by its dwellings: 1, 2 or 3.</p>
+</section>
+<section id="joining-the-houses-to-the-imageable-footprints" class="level3">
+<h3 class="anchored" data-anchor-id="joining-the-houses-to-the-imageable-footprints">Joining the houses to the Imageable footprints</h3>
+<p>Each footprint takes the parcel under it. The parcels map and the Property Assessment share the parcel id: <code>MAP_PAR_ID</code> in the map is <code>GIS_ID</code> in the table. Each footprint also takes its census block group. A parcel can hold more than one footprint, for example a house and its garage, so only the largest footprint of each parcel takes the house.</p>
+<div id="a31a8fc7" class="cell" data-execution_count="5">
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb7"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb7-1"><a href="#cb7-1" aria-hidden="true" tabindex="-1"></a>footprints <span class="op">=</span> gpd.read_file(BOSTON_FOOTPRINTS_PATH)</span>
+<span id="cb7-2"><a href="#cb7-2" aria-hidden="true" tabindex="-1"></a>footprints[<span class="st">"building_id"</span>] <span class="op">=</span> [<span class="ss">f"building_</span><span class="sc">{</span>i <span class="op">+</span> <span class="dv">1</span><span class="sc">}</span><span class="ss">"</span> <span class="cf">for</span> i <span class="kw">in</span> <span class="bu">range</span>(<span class="dv">0</span>, <span class="bu">len</span>(footprints))]</span>
+<span id="cb7-3"><a href="#cb7-3" aria-hidden="true" tabindex="-1"></a>footprints <span class="op">=</span> footprints[[<span class="st">"building_id"</span>, <span class="st">"Land_Use"</span>, <span class="st">"height_meters"</span>, <span class="st">"geometry"</span>]].copy()</span>
+<span id="cb7-4"><a href="#cb7-4" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb7-5"><a href="#cb7-5" aria-hidden="true" tabindex="-1"></a>parcels <span class="op">=</span> gpd.read_file(<span class="ss">f"zip://</span><span class="sc">{</span>PARCELS_PATH<span class="sc">}</span><span class="ss">"</span>)</span>
+<span id="cb7-6"><a href="#cb7-6" aria-hidden="true" tabindex="-1"></a>block_groups <span class="op">=</span> gpd.read_file(<span class="ss">f"zip://</span><span class="sc">{</span>BLOCK_GROUPS_PATH<span class="sc">}</span><span class="ss">"</span>)</span>
+<span id="cb7-7"><a href="#cb7-7" aria-hidden="true" tabindex="-1"></a>footprints[<span class="st">"GIS_ID"</span>] <span class="op">=</span> get_id_of_polygon_under_each_footprint(</span>
+<span id="cb7-8"><a href="#cb7-8" aria-hidden="true" tabindex="-1"></a>    footprints <span class="op">=</span> footprints,</span>
+<span id="cb7-9"><a href="#cb7-9" aria-hidden="true" tabindex="-1"></a>    polygons <span class="op">=</span> parcels,</span>
+<span id="cb7-10"><a href="#cb7-10" aria-hidden="true" tabindex="-1"></a>    id_column <span class="op">=</span> <span class="st">"MAP_PAR_ID"</span></span>
+<span id="cb7-11"><a href="#cb7-11" aria-hidden="true" tabindex="-1"></a>)</span>
+<span id="cb7-12"><a href="#cb7-12" aria-hidden="true" tabindex="-1"></a>footprints[<span class="st">"GEOID"</span>] <span class="op">=</span> get_id_of_polygon_under_each_footprint(</span>
+<span id="cb7-13"><a href="#cb7-13" aria-hidden="true" tabindex="-1"></a>    footprints <span class="op">=</span> footprints,</span>
+<span id="cb7-14"><a href="#cb7-14" aria-hidden="true" tabindex="-1"></a>    polygons <span class="op">=</span> block_groups,</span>
+<span id="cb7-15"><a href="#cb7-15" aria-hidden="true" tabindex="-1"></a>    id_column <span class="op">=</span> <span class="st">"GEOID"</span></span>
+<span id="cb7-16"><a href="#cb7-16" aria-hidden="true" tabindex="-1"></a>)</span>
+<span id="cb7-17"><a href="#cb7-17" aria-hidden="true" tabindex="-1"></a>footprints[<span class="st">"footprint_area"</span>] <span class="op">=</span> footprints.to_crs(MASSACHUSETTS_METERS_CRS).area</span>
+<span id="cb7-18"><a href="#cb7-18" aria-hidden="true" tabindex="-1"></a>largest_footprint_ids <span class="op">=</span> footprints.groupby(<span class="st">"GIS_ID"</span>)[<span class="st">"footprint_area"</span>].idxmax()</span>
+<span id="cb7-19"><a href="#cb7-19" aria-hidden="true" tabindex="-1"></a>footprints[<span class="st">"house_GIS_ID"</span>] <span class="op">=</span> footprints.loc[largest_footprint_ids, <span class="st">"GIS_ID"</span>]</span>
+<span id="cb7-20"><a href="#cb7-20" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb7-21"><a href="#cb7-21" aria-hidden="true" tabindex="-1"></a>boston_buildings <span class="op">=</span> footprints.join(</span>
+<span id="cb7-22"><a href="#cb7-22" aria-hidden="true" tabindex="-1"></a>    other <span class="op">=</span> houses,</span>
+<span id="cb7-23"><a href="#cb7-23" aria-hidden="true" tabindex="-1"></a>    on <span class="op">=</span> <span class="st">"house_GIS_ID"</span></span>
+<span id="cb7-24"><a href="#cb7-24" aria-hidden="true" tabindex="-1"></a>)</span>
+<span id="cb7-25"><a href="#cb7-25" aria-hidden="true" tabindex="-1"></a>is_house <span class="op">=</span> boston_buildings[<span class="st">"style"</span>].notna()</span>
+<span id="cb7-26"><a href="#cb7-26" aria-hidden="true" tabindex="-1"></a>is_smaller_footprint_of_house_parcel <span class="op">=</span> boston_buildings[<span class="st">"GIS_ID"</span>].isin(houses.index) <span class="op">&amp;</span> <span class="op">~</span>is_house</span>
+<span id="cb7-27"><a href="#cb7-27" aria-hidden="true" tabindex="-1"></a><span class="bu">print</span>(<span class="ss">f"</span><span class="sc">{</span>is_house<span class="sc">.</span><span class="bu">sum</span>()<span class="sc">}</span><span class="ss"> of the </span><span class="sc">{</span><span class="bu">len</span>(boston_buildings)<span class="sc">}</span><span class="ss"> Imageable buildings are houses of one, two or three families. Their median height is </span><span class="sc">{</span>boston_buildings<span class="sc">.</span>loc[is_house, <span class="st">'height_meters'</span>]<span class="sc">.</span>median()<span class="sc">:.1f}</span><span class="ss"> m."</span>)</span>
+<span id="cb7-28"><a href="#cb7-28" aria-hidden="true" tabindex="-1"></a><span class="bu">print</span>(<span class="ss">f"</span><span class="sc">{</span>is_smaller_footprint_of_house_parcel<span class="sc">.</span><span class="bu">sum</span>()<span class="sc">}</span><span class="ss"> smaller footprints stand on the same parcels. Their median height is </span><span class="sc">{</span>boston_buildings<span class="sc">.</span>loc[is_smaller_footprint_of_house_parcel, <span class="st">'height_meters'</span>]<span class="sc">.</span>median()<span class="sc">:.1f}</span><span class="ss"> m."</span>)</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<div class="cell-output cell-output-stdout">
+<pre><code>4745 of the 10000 Imageable buildings are houses of one, two or three families. Their median height is 8.1 m.
+658 smaller footprints stand on the same parcels. Their median height is 4.2 m.</code></pre>
+</div>
+</div>
+<p>These are the styles of the Imageable houses. The classes of the classifier are the styles with at least 50 houses.</p>
+<div id="18f3ce40" class="cell" data-execution_count="6">
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb9"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb9-1"><a href="#cb9-1" aria-hidden="true" tabindex="-1"></a>style_counts <span class="op">=</span> boston_buildings[<span class="st">"style"</span>].value_counts().rename(<span class="st">"houses"</span>).to_frame()</span>
+<span id="cb9-2"><a href="#cb9-2" aria-hidden="true" tabindex="-1"></a>style_counts[<span class="st">"class of the classifier"</span>] <span class="op">=</span> style_counts[<span class="st">"houses"</span>] <span class="op">&gt;=</span> MIN_HOUSES_PER_STYLE</span>
+<span id="cb9-3"><a href="#cb9-3" aria-hidden="true" tabindex="-1"></a>style_counts</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<div class="cell-output cell-output-display" data-execution_count="6">
+<div>
+
+
+<table class="dataframe caption-top table table-sm table-striped small" data-border="1">
+<thead>
+<tr class="header">
+<th data-quarto-table-cell-role="th"></th>
+<th data-quarto-table-cell-role="th">houses</th>
+<th data-quarto-table-cell-role="th">class of the classifier</th>
+</tr>
+<tr class="even">
+<th data-quarto-table-cell-role="th">style</th>
+<th data-quarto-table-cell-role="th"></th>
+<th data-quarto-table-cell-role="th"></th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<th data-quarto-table-cell-role="th">Conventional</th>
+<td>1465</td>
+<td>True</td>
+</tr>
+<tr class="even">
+<th data-quarto-table-cell-role="th">Colonial</th>
+<td>1015</td>
+<td>True</td>
+</tr>
+<tr class="odd">
+<th data-quarto-table-cell-role="th">Two Fam Stack</th>
+<td>927</td>
+<td>True</td>
+</tr>
+<tr class="even">
+<th data-quarto-table-cell-role="th">Decker</th>
+<td>340</td>
+<td>True</td>
+</tr>
+<tr class="odd">
+<th data-quarto-table-cell-role="th">Row Middle</th>
+<td>330</td>
+<td>True</td>
+</tr>
+<tr class="even">
+<th data-quarto-table-cell-role="th">Semi-Det</th>
+<td>136</td>
+<td>True</td>
+</tr>
+<tr class="odd">
+<th data-quarto-table-cell-role="th">Duplex</th>
+<td>125</td>
+<td>True</td>
+</tr>
+<tr class="even">
+<th data-quarto-table-cell-role="th">Row End</th>
+<td>115</td>
+<td>True</td>
+</tr>
+<tr class="odd">
+<th data-quarto-table-cell-role="th">Cape</th>
+<td>99</td>
+<td>True</td>
+</tr>
+<tr class="even">
+<th data-quarto-table-cell-role="th">Ranch</th>
+<td>97</td>
+<td>True</td>
+</tr>
+<tr class="odd">
+<th data-quarto-table-cell-role="th">Bungalow</th>
+<td>68</td>
+<td>True</td>
+</tr>
+<tr class="even">
+<th data-quarto-table-cell-role="th">Victorian</th>
+<td>11</td>
+<td>False</td>
+</tr>
+<tr class="odd">
+<th data-quarto-table-cell-role="th">Raised Ranch</th>
+<td>9</td>
+<td>False</td>
+</tr>
+<tr class="even">
+<th data-quarto-table-cell-role="th">Split Level</th>
+<td>4</td>
+<td>False</td>
+</tr>
+<tr class="odd">
+<th data-quarto-table-cell-role="th">Contemporary</th>
+<td>3</td>
+<td>False</td>
+</tr>
+<tr class="even">
+<th data-quarto-table-cell-role="th">Tudor</th>
+<td>1</td>
+<td>False</td>
+</tr>
+</tbody>
+</table>
+
+</div>
+</div>
+</div>
+</section>
+<section id="the-imageable-inputs" class="level3">
+<h3 class="anchored" data-anchor-id="the-imageable-inputs">The Imageable inputs</h3>
+<p>From the Imageable results of each batch of buildings I take the mean distance to the neighbours and the share of 10 classes in the photo of the building. I also keep two shares of the whole photo, the building materials and the ground, to choose which photos <code>model_test.qmd</code> shows.</p>
+<div id="f2fbe045" class="cell" data-execution_count="7">
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb10"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb10-1"><a href="#cb10-1" aria-hidden="true" tabindex="-1"></a>imageable_results <span class="op">=</span> read_imageable_results(BOSTON_PATH)</span>
+<span id="cb10-2"><a href="#cb10-2" aria-hidden="true" tabindex="-1"></a>boston_buildings <span class="op">=</span> boston_buildings.merge(</span>
+<span id="cb10-3"><a href="#cb10-3" aria-hidden="true" tabindex="-1"></a>    right <span class="op">=</span> imageable_results,</span>
+<span id="cb10-4"><a href="#cb10-4" aria-hidden="true" tabindex="-1"></a>    on <span class="op">=</span> <span class="st">"building_id"</span>,</span>
+<span id="cb10-5"><a href="#cb10-5" aria-hidden="true" tabindex="-1"></a>    how <span class="op">=</span> <span class="st">"left"</span></span>
+<span id="cb10-6"><a href="#cb10-6" aria-hidden="true" tabindex="-1"></a>)</span>
+<span id="cb10-7"><a href="#cb10-7" aria-hidden="true" tabindex="-1"></a>boston_buildings[[<span class="st">"building_id"</span>, <span class="st">"mean_distance_to_neighbors"</span>] <span class="op">+</span> MATERIALS].head(<span class="dv">5</span>)</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<div class="cell-output cell-output-display" data-execution_count="7">
+<div>
+
+
+<table class="dataframe caption-top table table-sm table-striped small" data-border="1">
+<thead>
+<tr class="header">
+<th data-quarto-table-cell-role="th"></th>
+<th data-quarto-table-cell-role="th">building_id</th>
+<th data-quarto-table-cell-role="th">mean_distance_to_neighbors</th>
+<th data-quarto-table-cell-role="th">concrete</th>
+<th data-quarto-table-cell-role="th">metal</th>
+<th data-quarto-table-cell-role="th">glass</th>
+<th data-quarto-table-cell-role="th">plastic</th>
+<th data-quarto-table-cell-role="th">asphalt</th>
+<th data-quarto-table-cell-role="th">brick</th>
+<th data-quarto-table-cell-role="th">human_body</th>
+<th data-quarto-table-cell-role="th">wood</th>
+<th data-quarto-table-cell-role="th">plaster</th>
+<th data-quarto-table-cell-role="th">leaf</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<th data-quarto-table-cell-role="th">0</th>
+<td>building_1</td>
+<td>66.518531</td>
+<td>0.011104</td>
+<td>0.928536</td>
+<td>0.009933</td>
+<td>0.002259</td>
+<td>0.000138</td>
+<td>0.009018</td>
+<td>0.000000</td>
+<td>0.000000</td>
+<td>0.035095</td>
+<td>0.003917</td>
+</tr>
+<tr class="even">
+<th data-quarto-table-cell-role="th">1</th>
+<td>building_2</td>
+<td>81.819864</td>
+<td>0.005264</td>
+<td>0.126327</td>
+<td>0.046445</td>
+<td>0.002763</td>
+<td>0.454663</td>
+<td>0.000000</td>
+<td>0.000000</td>
+<td>0.000008</td>
+<td>0.107992</td>
+<td>0.256539</td>
+</tr>
+<tr class="odd">
+<th data-quarto-table-cell-role="th">2</th>
+<td>building_3</td>
+<td>73.366811</td>
+<td>0.003834</td>
+<td>0.285055</td>
+<td>0.009862</td>
+<td>0.000124</td>
+<td>0.000017</td>
+<td>0.007674</td>
+<td>0.000000</td>
+<td>0.174688</td>
+<td>0.052307</td>
+<td>0.466440</td>
+</tr>
+<tr class="even">
+<th data-quarto-table-cell-role="th">3</th>
+<td>building_4</td>
+<td>83.608116</td>
+<td>0.013210</td>
+<td>0.069228</td>
+<td>0.012693</td>
+<td>0.000206</td>
+<td>0.766543</td>
+<td>0.000000</td>
+<td>0.000033</td>
+<td>0.000000</td>
+<td>0.042514</td>
+<td>0.095573</td>
+</tr>
+<tr class="odd">
+<th data-quarto-table-cell-role="th">4</th>
+<td>building_5</td>
+<td>78.552713</td>
+<td>0.010076</td>
+<td>0.103277</td>
+<td>0.018332</td>
+<td>0.000000</td>
+<td>0.243299</td>
+<td>0.000000</td>
+<td>0.000075</td>
+<td>0.017087</td>
+<td>0.096459</td>
+<td>0.511395</td>
+</tr>
+</tbody>
+</table>
+
+</div>
+</div>
+</div>
+</section>
+<section id="the-block-group-inputs" class="level3">
+<h3 class="anchored" data-anchor-id="the-block-group-inputs">The block group inputs</h3>
+<p>The income, age, race and education of the block group of each building come from the ACS 2022 five-year estimates. I download them with <code>censusdis</code>, as in the NETS7379 labs. A Hispanic or Latino resident of any race counts only as Hispanic or Latino, and the education share is of the residents aged 25 or more.</p>
+<div id="bbf364bc" class="cell" data-execution_count="8">
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb11"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb11-1"><a href="#cb11-1" aria-hidden="true" tabindex="-1"></a><span class="cf">if</span>(<span class="kw">not</span> SOCIODEMOGRAPHICS_PATH.exists()):</span>
+<span id="cb11-2"><a href="#cb11-2" aria-hidden="true" tabindex="-1"></a>    block_group_variables <span class="op">=</span> download_block_group_variables(CENSUS_KEY)</span>
+<span id="cb11-3"><a href="#cb11-3" aria-hidden="true" tabindex="-1"></a>    block_group_variables.to_csv(SOCIODEMOGRAPHICS_PATH)</span>
+<span id="cb11-4"><a href="#cb11-4" aria-hidden="true" tabindex="-1"></a>block_group_variables <span class="op">=</span> pd.read_csv(</span>
+<span id="cb11-5"><a href="#cb11-5" aria-hidden="true" tabindex="-1"></a>    filepath_or_buffer <span class="op">=</span> SOCIODEMOGRAPHICS_PATH,</span>
+<span id="cb11-6"><a href="#cb11-6" aria-hidden="true" tabindex="-1"></a>    dtype <span class="op">=</span> {<span class="st">"GEOID"</span>: <span class="bu">str</span>},</span>
+<span id="cb11-7"><a href="#cb11-7" aria-hidden="true" tabindex="-1"></a>    index_col <span class="op">=</span> <span class="st">"GEOID"</span></span>
+<span id="cb11-8"><a href="#cb11-8" aria-hidden="true" tabindex="-1"></a>)</span>
+<span id="cb11-9"><a href="#cb11-9" aria-hidden="true" tabindex="-1"></a>sociodemographics <span class="op">=</span> get_sociodemographic_characteristics(block_group_variables)</span>
+<span id="cb11-10"><a href="#cb11-10" aria-hidden="true" tabindex="-1"></a>boston_buildings <span class="op">=</span> boston_buildings.join(</span>
+<span id="cb11-11"><a href="#cb11-11" aria-hidden="true" tabindex="-1"></a>    other <span class="op">=</span> sociodemographics,</span>
+<span id="cb11-12"><a href="#cb11-12" aria-hidden="true" tabindex="-1"></a>    on <span class="op">=</span> <span class="st">"GEOID"</span></span>
+<span id="cb11-13"><a href="#cb11-13" aria-hidden="true" tabindex="-1"></a>)</span>
+<span id="cb11-14"><a href="#cb11-14" aria-hidden="true" tabindex="-1"></a>sociodemographics.head(<span class="dv">5</span>)</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<div class="cell-output cell-output-display" data-execution_count="8">
+<div>
+
+
+<table class="dataframe caption-top table table-sm table-striped small" data-border="1">
+<thead>
+<tr class="header">
+<th data-quarto-table-cell-role="th"></th>
+<th data-quarto-table-cell-role="th">median_household_income</th>
+<th data-quarto-table-cell-role="th">median_age</th>
+<th data-quarto-table-cell-role="th">white_percent</th>
+<th data-quarto-table-cell-role="th">black_percent</th>
+<th data-quarto-table-cell-role="th">asian_percent</th>
+<th data-quarto-table-cell-role="th">hispanic_or_latino_percent</th>
+<th data-quarto-table-cell-role="th">bachelor_or_more_percent</th>
+</tr>
+<tr class="even">
+<th data-quarto-table-cell-role="th">GEOID</th>
+<th data-quarto-table-cell-role="th"></th>
+<th data-quarto-table-cell-role="th"></th>
+<th data-quarto-table-cell-role="th"></th>
+<th data-quarto-table-cell-role="th"></th>
+<th data-quarto-table-cell-role="th"></th>
+<th data-quarto-table-cell-role="th"></th>
+<th data-quarto-table-cell-role="th"></th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<th data-quarto-table-cell-role="th">250250001011</th>
+<td>133542.0</td>
+<td>28.1</td>
+<td>57.014590</td>
+<td>9.988777</td>
+<td>25.140292</td>
+<td>6.734007</td>
+<td>85.275081</td>
+</tr>
+<tr class="even">
+<th data-quarto-table-cell-role="th">250250001012</th>
+<td>143359.0</td>
+<td>29.1</td>
+<td>85.053381</td>
+<td>0.000000</td>
+<td>10.676157</td>
+<td>3.795967</td>
+<td>75.183824</td>
+</tr>
+<tr class="odd">
+<th data-quarto-table-cell-role="th">250250001021</th>
+<td>106125.0</td>
+<td>29.5</td>
+<td>34.247871</td>
+<td>5.108798</td>
+<td>13.623463</td>
+<td>43.519395</td>
+<td>60.150376</td>
+</tr>
+<tr class="even">
+<th data-quarto-table-cell-role="th">250250001022</th>
+<td>57313.0</td>
+<td>32.2</td>
+<td>52.566735</td>
+<td>11.772758</td>
+<td>22.142368</td>
+<td>8.761123</td>
+<td>56.948846</td>
+</tr>
+<tr class="odd">
+<th data-quarto-table-cell-role="th">250250002011</th>
+<td>105714.0</td>
+<td>35.0</td>
+<td>36.428571</td>
+<td>17.551020</td>
+<td>13.265306</td>
+<td>4.285714</td>
+<td>46.380697</td>
+</tr>
+</tbody>
+</table>
+
+</div>
+</div>
+</div>
+</section>
+<section id="saving-the-table" class="level3">
+<h3 class="anchored" data-anchor-id="saving-the-table">Saving the table</h3>
+<div id="89715cd8" class="cell" data-execution_count="9">
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb12"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb12-1"><a href="#cb12-1" aria-hidden="true" tabindex="-1"></a>boston_buildings.to_file(BOSTON_BUILDINGS_PATH)</span>
+<span id="cb12-2"><a href="#cb12-2" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb12-3"><a href="#cb12-3" aria-hidden="true" tabindex="-1"></a>inputs <span class="op">=</span> [<span class="st">"height_meters"</span>, <span class="st">"footprint_area"</span>, <span class="st">"mean_distance_to_neighbors"</span>] <span class="op">+</span> MATERIALS <span class="op">+</span> <span class="bu">list</span>(sociodemographics.columns)</span>
+<span id="cb12-4"><a href="#cb12-4" aria-hidden="true" tabindex="-1"></a>houses_to_classify <span class="op">=</span> boston_buildings[boston_buildings[<span class="st">"style"</span>].isin(<span class="bu">list</span>(style_counts.index[style_counts[<span class="st">"class of the classifier"</span>]]))]</span>
+<span id="cb12-5"><a href="#cb12-5" aria-hidden="true" tabindex="-1"></a><span class="bu">print</span>(<span class="ss">f"I saved </span><span class="sc">{</span><span class="bu">len</span>(boston_buildings)<span class="sc">}</span><span class="ss"> buildings. </span><span class="sc">{</span><span class="bu">len</span>(houses_to_classify)<span class="sc">}</span><span class="ss"> of them are houses of a style with at least </span><span class="sc">{</span>MIN_HOUSES_PER_STYLE<span class="sc">}</span><span class="ss"> houses."</span>)</span>
+<span id="cb12-6"><a href="#cb12-6" aria-hidden="true" tabindex="-1"></a>(<span class="dv">100</span><span class="op">*</span>houses_to_classify[inputs].isna().mean()).<span class="bu">round</span>(<span class="dv">1</span>).rename(<span class="st">"houses missing it (%)"</span>).to_frame()</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<div class="cell-output cell-output-stdout">
+<pre><code>I saved 10000 buildings. 4717 of them are houses of a style with at least 50 houses.</code></pre>
+</div>
+<div class="cell-output cell-output-display" data-execution_count="9">
+<div>
+
+
+<table class="dataframe caption-top table table-sm table-striped small" data-border="1">
+<thead>
+<tr class="header">
+<th data-quarto-table-cell-role="th"></th>
+<th data-quarto-table-cell-role="th">houses missing it (%)</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<th data-quarto-table-cell-role="th">height_meters</th>
+<td>0.0</td>
+</tr>
+<tr class="even">
+<th data-quarto-table-cell-role="th">footprint_area</th>
+<td>0.0</td>
+</tr>
+<tr class="odd">
+<th data-quarto-table-cell-role="th">mean_distance_to_neighbors</th>
+<td>0.0</td>
+</tr>
+<tr class="even">
+<th data-quarto-table-cell-role="th">concrete</th>
+<td>0.2</td>
+</tr>
+<tr class="odd">
+<th data-quarto-table-cell-role="th">metal</th>
+<td>0.2</td>
+</tr>
+<tr class="even">
+<th data-quarto-table-cell-role="th">glass</th>
+<td>0.2</td>
+</tr>
+<tr class="odd">
+<th data-quarto-table-cell-role="th">plastic</th>
+<td>0.2</td>
+</tr>
+<tr class="even">
+<th data-quarto-table-cell-role="th">asphalt</th>
+<td>0.2</td>
+</tr>
+<tr class="odd">
+<th data-quarto-table-cell-role="th">brick</th>
+<td>0.2</td>
+</tr>
+<tr class="even">
+<th data-quarto-table-cell-role="th">human_body</th>
+<td>0.2</td>
+</tr>
+<tr class="odd">
+<th data-quarto-table-cell-role="th">wood</th>
+<td>0.2</td>
+</tr>
+<tr class="even">
+<th data-quarto-table-cell-role="th">plaster</th>
+<td>0.2</td>
+</tr>
+<tr class="odd">
+<th data-quarto-table-cell-role="th">leaf</th>
+<td>0.2</td>
+</tr>
+<tr class="even">
+<th data-quarto-table-cell-role="th">median_household_income</th>
+<td>2.3</td>
+</tr>
+<tr class="odd">
+<th data-quarto-table-cell-role="th">median_age</th>
+<td>0.2</td>
+</tr>
+<tr class="even">
+<th data-quarto-table-cell-role="th">white_percent</th>
+<td>0.0</td>
+</tr>
+<tr class="odd">
+<th data-quarto-table-cell-role="th">black_percent</th>
+<td>0.0</td>
+</tr>
+<tr class="even">
+<th data-quarto-table-cell-role="th">asian_percent</th>
+<td>0.0</td>
+</tr>
+<tr class="odd">
+<th data-quarto-table-cell-role="th">hispanic_or_latino_percent</th>
+<td>0.0</td>
+</tr>
+<tr class="even">
+<th data-quarto-table-cell-role="th">bachelor_or_more_percent</th>
+<td>0.0</td>
+</tr>
+</tbody>
+</table>
+
+</div>
+</div>
+</div>
+<p>The last table gives, for each input, the share of those houses that miss it. <code>model_training.qmd</code> fills a missing input with the median of the training houses.</p>
+</section>
+
+</main>
+<!-- /main column -->
+<script id="quarto-html-after-body" type="application/javascript">
+  window.document.addEventListener("DOMContentLoaded", function (event) {
+    const icon = "";
+    const anchorJS = new window.AnchorJS();
+    anchorJS.options = {
+      placement: 'right',
+      icon: icon
+    };
+    anchorJS.add('.anchored');
+    const isCodeAnnotation = (el) => {
+      for (const clz of el.classList) {
+        if (clz.startsWith('code-annotation-')) {                     
+          return true;
+        }
+      }
+      return false;
+    }
+    const onCopySuccess = function(e) {
+      // button target
+      const button = e.trigger;
+      // don't keep focus
+      button.blur();
+      // flash "checked"
+      button.classList.add('code-copy-button-checked');
+      var currentTitle = button.getAttribute("title");
+      button.setAttribute("title", "Copied!");
+      let tooltip;
+      if (window.bootstrap) {
+        button.setAttribute("data-bs-toggle", "tooltip");
+        button.setAttribute("data-bs-placement", "left");
+        button.setAttribute("data-bs-title", "Copied!");
+        tooltip = new bootstrap.Tooltip(button, 
+          { trigger: "manual", 
+            customClass: "code-copy-button-tooltip",
+            offset: [0, -8]});
+        tooltip.show();    
+      }
+      setTimeout(function() {
+        if (tooltip) {
+          tooltip.hide();
+          button.removeAttribute("data-bs-title");
+          button.removeAttribute("data-bs-toggle");
+          button.removeAttribute("data-bs-placement");
+        }
+        button.setAttribute("title", currentTitle);
+        button.classList.remove('code-copy-button-checked');
+      }, 1000);
+      // clear code selection
+      e.clearSelection();
+    }
+    const getTextToCopy = function(trigger) {
+      const outerScaffold = trigger.parentElement.cloneNode(true);
+      const codeEl = outerScaffold.querySelector('code');
+      for (const childEl of codeEl.children) {
+        if (isCodeAnnotation(childEl)) {
+          childEl.remove();
+        }
+      }
+      return codeEl.innerText;
+    }
+    const clipboard = new window.ClipboardJS('.code-copy-button:not([data-in-quarto-modal])', {
+      text: getTextToCopy
+    });
+    clipboard.on('success', onCopySuccess);
+    if (window.document.getElementById('quarto-embedded-source-code-modal')) {
+      const clipboardModal = new window.ClipboardJS('.code-copy-button[data-in-quarto-modal]', {
+        text: getTextToCopy,
+        container: window.document.getElementById('quarto-embedded-source-code-modal')
+      });
+      clipboardModal.on('success', onCopySuccess);
+    }
+      var localhostRegex = new RegExp(/^(?:http|https):\/\/localhost\:?[0-9]*\//);
+      var mailtoRegex = new RegExp(/^mailto:/);
+        var filterRegex = new RegExp('/' + window.location.host + '/');
+      var isInternal = (href) => {
+          return filterRegex.test(href) || localhostRegex.test(href) || mailtoRegex.test(href);
+      }
+      // Inspect non-navigation links and adorn them if external
+     var links = window.document.querySelectorAll('a[href]:not(.nav-link):not(.navbar-brand):not(.toc-action):not(.sidebar-link):not(.sidebar-item-toggle):not(.pagination-link):not(.no-external):not([aria-hidden]):not(.dropdown-item):not(.quarto-navigation-tool):not(.about-link)');
+      for (var i=0; i<links.length; i++) {
+        const link = links[i];
+        if (!isInternal(link.href)) {
+          // undo the damage that might have been done by quarto-nav.js in the case of
+          // links that we want to consider external
+          if (link.dataset.originalHref !== undefined) {
+            link.href = link.dataset.originalHref;
+          }
+        }
+      }
+    function tippyHover(el, contentFn, onTriggerFn, onUntriggerFn) {
+      const config = {
+        allowHTML: true,
+        maxWidth: 500,
+        delay: 100,
+        arrow: false,
+        appendTo: function(el) {
+            return el.parentElement;
+        },
+        interactive: true,
+        interactiveBorder: 10,
+        theme: 'quarto',
+        placement: 'bottom-start',
+      };
+      if (contentFn) {
+        config.content = contentFn;
+      }
+      if (onTriggerFn) {
+        config.onTrigger = onTriggerFn;
+      }
+      if (onUntriggerFn) {
+        config.onUntrigger = onUntriggerFn;
+      }
+      window.tippy(el, config); 
+    }
+    const noterefs = window.document.querySelectorAll('a[role="doc-noteref"]');
+    for (var i=0; i<noterefs.length; i++) {
+      const ref = noterefs[i];
+      tippyHover(ref, function() {
+        // use id or data attribute instead here
+        let href = ref.getAttribute('data-footnote-href') || ref.getAttribute('href');
+        try { href = new URL(href).hash; } catch {}
+        const id = href.replace(/^#\/?/, "");
+        const note = window.document.getElementById(id);
+        if (note) {
+          return note.innerHTML;
+        } else {
+          return "";
+        }
+      });
+    }
+    const xrefs = window.document.querySelectorAll('a.quarto-xref');
+    const processXRef = (id, note) => {
+      // Strip column container classes
+      const stripColumnClz = (el) => {
+        el.classList.remove("page-full", "page-columns");
+        if (el.children) {
+          for (const child of el.children) {
+            stripColumnClz(child);
+          }
+        }
+      }
+      stripColumnClz(note)
+      if (id === null || id.startsWith('sec-')) {
+        // Special case sections, only their first couple elements
+        const container = document.createElement("div");
+        if (note.children && note.children.length > 2) {
+          container.appendChild(note.children[0].cloneNode(true));
+          for (let i = 1; i < note.children.length; i++) {
+            const child = note.children[i];
+            if (child.tagName === "P" && child.innerText === "") {
+              continue;
+            } else {
+              container.appendChild(child.cloneNode(true));
+              break;
+            }
+          }
+          if (window.Quarto?.typesetMath) {
+            window.Quarto.typesetMath(container);
+          }
+          return container.innerHTML
+        } else {
+          if (window.Quarto?.typesetMath) {
+            window.Quarto.typesetMath(note);
+          }
+          return note.innerHTML;
+        }
+      } else {
+        // Remove any anchor links if they are present
+        const anchorLink = note.querySelector('a.anchorjs-link');
+        if (anchorLink) {
+          anchorLink.remove();
+        }
+        if (window.Quarto?.typesetMath) {
+          window.Quarto.typesetMath(note);
+        }
+        if (note.classList.contains("callout")) {
+          return note.outerHTML;
+        } else {
+          return note.innerHTML;
+        }
+      }
+    }
+    for (var i=0; i<xrefs.length; i++) {
+      const xref = xrefs[i];
+      tippyHover(xref, undefined, function(instance) {
+        instance.disable();
+        let url = xref.getAttribute('href');
+        let hash = undefined; 
+        if (url.startsWith('#')) {
+          hash = url;
+        } else {
+          try { hash = new URL(url).hash; } catch {}
+        }
+        if (hash) {
+          const id = hash.replace(/^#\/?/, "");
+          const note = window.document.getElementById(id);
+          if (note !== null) {
+            try {
+              const html = processXRef(id, note.cloneNode(true));
+              instance.setContent(html);
+            } finally {
+              instance.enable();
+              instance.show();
+            }
+          } else {
+            // See if we can fetch this
+            fetch(url.split('#')[0])
+            .then(res => res.text())
+            .then(html => {
+              const parser = new DOMParser();
+              const htmlDoc = parser.parseFromString(html, "text/html");
+              const note = htmlDoc.getElementById(id);
+              if (note !== null) {
+                const html = processXRef(id, note);
+                instance.setContent(html);
+              } 
+            }).finally(() => {
+              instance.enable();
+              instance.show();
+            });
+          }
+        } else {
+          // See if we can fetch a full url (with no hash to target)
+          // This is a special case and we should probably do some content thinning / targeting
+          fetch(url)
+          .then(res => res.text())
+          .then(html => {
+            const parser = new DOMParser();
+            const htmlDoc = parser.parseFromString(html, "text/html");
+            const note = htmlDoc.querySelector('main.content');
+            if (note !== null) {
+              // This should only happen for chapter cross references
+              // (since there is no id in the URL)
+              // remove the first header
+              if (note.children.length > 0 && note.children[0].tagName === "HEADER") {
+                note.children[0].remove();
+              }
+              const html = processXRef(null, note);
+              instance.setContent(html);
+            } 
+          }).finally(() => {
+            instance.enable();
+            instance.show();
+          });
+        }
+      }, function(instance) {
+      });
+    }
+        let selectedAnnoteEl;
+        const selectorForAnnotation = ( cell, annotation) => {
+          let cellAttr = 'data-code-cell="' + cell + '"';
+          let lineAttr = 'data-code-annotation="' +  annotation + '"';
+          const selector = 'span[' + cellAttr + '][' + lineAttr + ']';
+          return selector;
+        }
+        const selectCodeLines = (annoteEl) => {
+          const doc = window.document;
+          const targetCell = annoteEl.getAttribute("data-target-cell");
+          const targetAnnotation = annoteEl.getAttribute("data-target-annotation");
+          const annoteSpan = window.document.querySelector(selectorForAnnotation(targetCell, targetAnnotation));
+          const lines = annoteSpan.getAttribute("data-code-lines").split(",");
+          const lineIds = lines.map((line) => {
+            return targetCell + "-" + line;
+          })
+          let top = null;
+          let height = null;
+          let parent = null;
+          if (lineIds.length > 0) {
+              //compute the position of the single el (top and bottom and make a div)
+              const el = window.document.getElementById(lineIds[0]);
+              top = el.offsetTop;
+              height = el.offsetHeight;
+              parent = el.parentElement.parentElement;
+            if (lineIds.length > 1) {
+              const lastEl = window.document.getElementById(lineIds[lineIds.length - 1]);
+              const bottom = lastEl.offsetTop + lastEl.offsetHeight;
+              height = bottom - top;
+            }
+            if (top !== null && height !== null && parent !== null) {
+              // cook up a div (if necessary) and position it 
+              let div = window.document.getElementById("code-annotation-line-highlight");
+              if (div === null) {
+                div = window.document.createElement("div");
+                div.setAttribute("id", "code-annotation-line-highlight");
+                div.style.position = 'absolute';
+                parent.appendChild(div);
+              }
+              div.style.top = top - 2 + "px";
+              div.style.height = height + 4 + "px";
+              div.style.left = 0;
+              let gutterDiv = window.document.getElementById("code-annotation-line-highlight-gutter");
+              if (gutterDiv === null) {
+                gutterDiv = window.document.createElement("div");
+                gutterDiv.setAttribute("id", "code-annotation-line-highlight-gutter");
+                gutterDiv.style.position = 'absolute';
+                const codeCell = window.document.getElementById(targetCell);
+                const gutter = codeCell.querySelector('.code-annotation-gutter');
+                gutter.appendChild(gutterDiv);
+              }
+              gutterDiv.style.top = top - 2 + "px";
+              gutterDiv.style.height = height + 4 + "px";
+            }
+            selectedAnnoteEl = annoteEl;
+          }
+        };
+        const unselectCodeLines = () => {
+          const elementsIds = ["code-annotation-line-highlight", "code-annotation-line-highlight-gutter"];
+          elementsIds.forEach((elId) => {
+            const div = window.document.getElementById(elId);
+            if (div) {
+              div.remove();
+            }
+          });
+          selectedAnnoteEl = undefined;
+        };
+          // Handle positioning of the toggle
+      window.addEventListener(
+        "resize",
+        throttle(() => {
+          elRect = undefined;
+          if (selectedAnnoteEl) {
+            selectCodeLines(selectedAnnoteEl);
+          }
+        }, 10)
+      );
+      function throttle(fn, ms) {
+      let throttle = false;
+      let timer;
+        return (...args) => {
+          if(!throttle) { // first call gets through
+              fn.apply(this, args);
+              throttle = true;
+          } else { // all the others get throttled
+              if(timer) clearTimeout(timer); // cancel #2
+              timer = setTimeout(() => {
+                fn.apply(this, args);
+                timer = throttle = false;
+              }, ms);
+          }
+        };
+      }
+        // Attach click handler to the DT
+        const annoteDls = window.document.querySelectorAll('dt[data-target-cell]');
+        for (const annoteDlNode of annoteDls) {
+          annoteDlNode.addEventListener('click', (event) => {
+            const clickedEl = event.target;
+            if (clickedEl !== selectedAnnoteEl) {
+              unselectCodeLines();
+              const activeEl = window.document.querySelector('dt[data-target-cell].code-annotation-active');
+              if (activeEl) {
+                activeEl.classList.remove('code-annotation-active');
+              }
+              selectCodeLines(clickedEl);
+              clickedEl.classList.add('code-annotation-active');
+            } else {
+              // Unselect the line
+              unselectCodeLines();
+              clickedEl.classList.remove('code-annotation-active');
+            }
+          });
+        }
+    const findCites = (el) => {
+      const parentEl = el.parentElement;
+      if (parentEl) {
+        const cites = parentEl.dataset.cites;
+        if (cites) {
+          return {
+            el,
+            cites: cites.split(' ')
+          };
+        } else {
+          return findCites(el.parentElement)
+        }
+      } else {
+        return undefined;
+      }
+    };
+    var bibliorefs = window.document.querySelectorAll('a[role="doc-biblioref"]');
+    for (var i=0; i<bibliorefs.length; i++) {
+      const ref = bibliorefs[i];
+      const citeInfo = findCites(ref);
+      if (citeInfo) {
+        tippyHover(citeInfo.el, function() {
+          var popup = window.document.createElement('div');
+          citeInfo.cites.forEach(function(cite) {
+            var citeDiv = window.document.createElement('div');
+            citeDiv.classList.add('hanging-indent');
+            citeDiv.classList.add('csl-entry');
+            var biblioDiv = window.document.getElementById('ref-' + cite);
+            if (biblioDiv) {
+              citeDiv.innerHTML = biblioDiv.innerHTML;
+            }
+            popup.appendChild(citeDiv);
+          });
+          return popup.innerHTML;
+        });
+      }
+    }
+  });
+  </script>
+</div> <!-- /content -->
+
+
+
+
+</body></html>

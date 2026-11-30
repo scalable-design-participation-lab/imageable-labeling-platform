@@ -1,0 +1,112 @@
+---
+title: House styles of Boston (model training)
+author: Uriel Legaria
+jupyter: imageable-labeling-platform
+date: 2026-11-22
+execute:
+    warning: false
+---
+In this notebook I train the classifiers that predict the style of a house. I trained them on Explorer with `src/style_training.py` and `src/train_style_classifiers.sbatch`, in the run folder `/projects/sdpl_model_training/2026_11_22_archetype_classification_ugwoke_et_al`, and I copied them to `data/classifiers/`. If a classifier is not there, the training cell trains it on this computer.
+
+### Opening the data
+
+```{python}
+from pathlib import Path
+import pandas as pd
+import joblib
+from src.style_training import read_labelled_houses, train_classifier, MODEL_NAMES, MIN_HOUSES_PER_STYLE
+from src.classifier_inputs import get_inputs_table
+
+#Folder of this experiment
+EXPERIMENT_PATH = Path("/Users/legariapena.j/Documents/imageable-labeling-platform/notebooks/2026_11_22_archetype_classification_ugwoke_et_al")
+#Table of the 10,000 Imageable Boston buildings, saved by data_preparation.qmd
+BOSTON_BUILDINGS_PATH = EXPERIMENT_PATH/"data"/"boston_buildings.gpkg"
+#Folder with one classifier file per model
+CLASSIFIERS_PATH = EXPERIMENT_PATH/"data"/"classifiers"
+
+MODEL_KEYS = list(MODEL_NAMES)
+SETTING_NAMES = {
+    "n_estimators": "trees",
+    "max_depth": "maximum depth",
+    "min_samples_leaf": "minimum houses per leaf",
+    "max_features": "share of inputs per split",
+    "learning_rate": "learning rate",
+    "subsample": "share of houses per tree",
+    "colsample_bytree": "share of inputs per tree",
+}
+pd.set_option("display.max_colwidth", None)
+
+labelled = read_labelled_houses(BOSTON_BUILDINGS_PATH)
+houses = labelled["houses"]
+STYLES = labelled["styles"]
+print(f"{len(houses)} houses have one of the {len(STYLES)} styles with at least {MIN_HOUSES_PER_STYLE} houses.")
+```
+
+### The classes
+
+The classes are the styles of the attribute `BLDG_TYPE` of the Property Assessment. The table shows how the houses of each style differ inside, from the same table: the most common number of dwellings, and the medians of the floors, the bedrooms, rooms and full bathrooms per dwelling, the living area per dwelling, the height and the year built. Like the paper's reference buildings, each row describes the typical house of a style.
+
+```{python}
+def get_most_common_value(values: pd.Series)-> float:
+    return values.value_counts().index[0]
+
+by_style = houses.groupby("style")
+classes = pd.DataFrame({
+    "houses": by_style.size(),
+    "dwellings": by_style["dwellings"].agg(get_most_common_value),
+    "floors": by_style["RES_FLOOR"].median(),
+    "bedrooms per dwelling": by_style["bedrooms_per_dwelling"].median(),
+    "rooms per dwelling": by_style["rooms_per_dwelling"].median(),
+    "full bathrooms per dwelling": by_style["full_bathrooms_per_dwelling"].median(),
+    "living area per dwelling (ft²)": by_style["living_area_per_dwelling"].median().round(-1),
+    "height (m)": by_style["height_meters"].median(),
+    "year built": by_style["YR_BUILT"].median(),
+})
+classes.reindex(STYLES).round(1)
+```
+
+The one-family styles go from the Ranch, with 1 floor and 4.5 m, to the Row Middle, with 3 floors and the largest dwellings: 8 rooms, 3 full bathrooms and 2,760 ft². The Two Fam Stack and the Decker have 2 and 3 dwellings, and the fewest bedrooms per dwelling (2.5 and 2.0). Capes and Ranches are the newest styles, with median years of 1950 and 1955. The other styles have median years from 1895 to 1925.
+
+### The inputs
+
+The classifier never sees the Property Assessment. It reads these 20 inputs:
+
+```{python}
+get_inputs_table()
+```
+
+### Training the classifiers
+
+As in the energy replication, I train a Random Forest, Extra Trees and XGBoost classifier. I split the houses 80/20 into training and test houses, keeping the share of each style, and I tune each classifier with 30 rounds of Bayesian optimization. Each round scores a setting with the mean accuracy of a 5-fold cross validation on the training houses. A missing input takes the median of the training houses.
+
+```{python}
+n_models = len(MODEL_KEYS)
+for i in range(0, n_models):
+    train_classifier(
+        buildings_path = BOSTON_BUILDINGS_PATH,
+        classifiers_path = CLASSIFIERS_PATH,
+        model_key = MODEL_KEYS[i]
+    )
+
+def describe_settings(settings: dict)-> str:
+    descriptions = []
+    setting_keys = list(settings)
+    n_settings = len(setting_keys)
+    for i in range(0, n_settings):
+        key = setting_keys[i]
+        descriptions.append(f"{SETTING_NAMES[key]} {round(settings[key], 2)}")
+    return ", ".join(descriptions)
+
+rows = []
+for i in range(0, n_models):
+    model_key = MODEL_KEYS[i]
+    classifier = joblib.load(CLASSIFIERS_PATH/f"{model_key}.joblib")
+    rows.append({
+        "classifier": MODEL_NAMES[model_key],
+        "cross-validation accuracy (%)": round(100*classifier["search"].best_score_, 1),
+        "best settings": describe_settings(dict(classifier["search"].best_params_)),
+    })
+pd.DataFrame(rows).set_index("classifier")
+```
+
+`model_test.qmd` keeps the classifier with the best accuracy on the test houses.

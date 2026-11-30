@@ -1,0 +1,76 @@
+---
+title: House styles of Boston (method)
+author: Uriel Legaria
+date: 2026-11-22
+---
+Paper: Ugwoke, B., Corgnati, S. P., Leone, P., & Pearce, J. M. (2024). Adapting the European typology approach for building stock energy assessment (TABULA) concept for the developing world: The Nigerian case study. *Energy Strategy Reviews*, 51, 101293. <https://doi.org/10.1016/j.esr.2023.101293>. The authors did not share their data.
+
+In this notebook I explain the classification of the paper and how I adapt it to the Imageable Boston buildings. The other notebooks of this folder are:
+
+1. `data_preparation.qmd` gives each Imageable building its house style and computes the inputs of the classifier.
+2. `model_training.qmd` trains the classifiers.
+3. `model_test.qmd` tests them and shows the styles on a map, on a wheel and in photos.
+
+### What the paper classifies
+
+The paper classifies the houses of rural Nigeria by how they are organized inside. It takes the classes of housing units of the Nigerian census, and in each class it keeps the most common house as the reference building. These are its houses:
+
+| Type of the paper | What the house is |
+|---|---|
+| detached bungalow with 2 or 3 bedrooms | one dwelling on its own yard: a living room, 2 or 3 bedrooms, a bathroom and a kitchen |
+| semi-detached bungalow with 2 or 3 bedrooms | the same dwelling, sharing a wall with a second one |
+| "face me I face you" house | a multi-family house with more than 3 rooms along a central corridor. The paper's layout has 8 rooms and 4 external bathrooms |
+
+Then the paper describes each reference building by its floor area, height, walls, roof, appliances and occupants, and it simulates its energy use in EnergyPlus.
+
+### Why this classification matters
+
+The paper uses the house type because the houses of one type share their size, layout and walls, and so their energy use. Then a few reference houses can stand for a whole housing stock in an energy simulation. TABULA, the European project that the paper adapts, classified the houses of 13 countries for this reason: to estimate their energy demand and the savings of retrofits, type by type.
+
+Boston also plans around house types:
+
+1. Its [Healthy and Green Retrofit Pilot](https://www.boston.gov/departments/housing/healthy-and-green-retrofit-pilot-program) offered up to $50,000 per unit to owners who live in two- to four-unit homes, to retrofit them.
+2. Its [Small Building Decarbonization Recommendations](https://www.boston.gov/sites/default/files/file/2026/02/Boston%20Small%20Building%20Decarbonization%20Recommendations.pdf) (February 2026) set out pathways to net zero for small buildings.
+3. Its [Future-Decker initiative](https://www.boston.gov/departments/new-urban-mechanics/housing-innovation-lab/future-deckers) ran a design competition for new triple-deckers on city land. The triple-decker is the Decker class of this classification. The initiative ended without a built project.
+4. The Assessing Department records the style of every house in the Property Assessment, the table that it uses to value every parcel for the property tax.
+
+### The data I use
+
+1. **The Property Assessment of the City of Boston, fiscal year 2026.** Dataset: <https://data.boston.gov/dataset/property-assessment>, from the Assessing Department. It is a table with one row per parcel, and one more row per unit of a condominium. Its attributes include the land use (`LU`), the building type and style (`BLDG_TYPE`), the year built (`YR_BUILT`), the floors (`RES_FLOOR`), the rooms (`TT_RMS`), the bedrooms (`BED_RMS`), the full bathrooms (`FULL_BTH`), the kitchens (`KITCHENS`) and the living area (`LIVING_AREA`). **The class is the attribute `BLDG_TYPE`.** For a house it records the style, for example Colonial, Cape, Ranch, Bungalow, Decker or Two Fam Stack.
+2. **The parcels of Boston, 2025.** Dataset: <https://data.boston.gov/dataset/parcels-2025>. A map of the parcel polygons. Its attribute `MAP_PAR_ID` is the `GIS_ID` of the Property Assessment, and the dataset page says to join the two tables with these attributes. Each Imageable footprint takes the parcel under it.
+3. **The Imageable Boston buildings.** The 10,000 footprints of `labelled_buildings_meters.geojson` on the Drive, with the attributes `height_meters` and `Land_Use`. And the Imageable results of each batch of 1,000 buildings, with the attributes `mean_distance_to_neighbors` and `material_percentages`.
+4. **The American Community Survey 2022, five-year estimates**, for the block groups of Suffolk County, downloaded from the Census API. I use the tables B19013 (median household income), B01002 (median age), B03002 (race and Hispanic origin) and B15003 (education).
+
+### Which buildings and which classes
+
+I keep the parcels with land use R1, R2 or R3: houses of one, two or three families. For them `BLDG_TYPE` is a style. For apartment and condominium buildings it records something else, the number of units ("APT 4-6 UNITS") or the height ("Low Rise", "Mid Rise").
+
+On each parcel, only the largest footprint takes the style of the house. A parcel can also hold a garage or a shed, and these smaller footprints are much lower than the houses. `data_preparation.qmd` measures their heights.
+
+The classes are the styles with at least 50 houses among the Imageable buildings. `data_preparation.qmd` counts them, and `model_training.qmd` shows how the houses of each style differ inside.
+
+### The inputs of the classifier
+
+The classifier never sees the Property Assessment. It predicts the style of a house from 20 inputs:
+
+| Input | What it measures | Dataset and attribute |
+|---|---|---|
+| height | height of the building (m) | Imageable footprints, `height_meters` |
+| footprint area | area of the footprint (m²) | Imageable footprints, computed from the polygon |
+| distance to neighbours | mean distance to the neighbouring buildings (m) | Imageable results, `mean_distance_to_neighbors` |
+| 10 facade materials: concrete, metal, glass, plastic, asphalt, brick, person, wood, plaster and vegetation | share of each class in the photo of the building, out of the area that these 10 classes cover | Imageable results, `material_percentages` |
+| median household income | of the block group ($) | ACS, B19013 |
+| median age | of the residents of the block group (years) | ACS, B01002 |
+| White residents | non-Hispanic White residents of the block group (%) | ACS, B03002 |
+| Black residents | non-Hispanic Black residents of the block group (%) | ACS, B03002 |
+| Asian residents | non-Hispanic Asian residents of the block group (%) | ACS, B03002 |
+| Hispanic or Latino residents | Hispanic or Latino residents of any race (%) | ACS, B03002 |
+| bachelor's degree or more | residents aged 25 or more with a bachelor's degree or more (%) | ACS, B15003 |
+
+### What I change from the paper
+
+1. The Property Assessment replaces the Nigerian census.
+2. I keep houses only. The paper's rural schools, health centres and shops have no counterpart here.
+3. One class per style. The paper split the bungalows by their bedrooms. I describe the bedrooms of each style instead.
+4. I add a classifier, which the paper does not have. It needs no assessment, so it can label the buildings of a city that has none.
+5. No energy simulation and no floor plans. The assessment counts the rooms, but it has no plans.

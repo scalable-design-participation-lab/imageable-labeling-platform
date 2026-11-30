@@ -1,0 +1,312 @@
+---
+title: Missing middle housing (model test)
+jupyter: imageable-labeling-platform
+date: 2026-11-15
+execute:
+    warning: false
+---
+In this notebook we test the typology classifier of `model_training.qmd` twice. First on the test images of the paper, whose typology the research assistant drew. Then on the 10,000 Imageable Boston buildings: we compare the typologies with the land use of each building, and we show them on a map and on a wheel.
+
+### Opening the classifier and the data
+
+```{python}
+from pathlib import Path
+import os
+import numpy as np
+import pandas as pd
+import geopandas as gpd
+import matplotlib.pyplot as plt
+import cmcrameri.cm as cmc
+from PIL import Image
+from ultralytics import YOLO
+from imageable.visualization.wheel_visualization import WheelElement, WheelVisualization
+from imageable.visualization.footprints_2d import display_footprints_categorical, display_footprints_continuous
+from src.training_images import TYPOLOGY_NAMES, MIDDLE_HOUSING_TYPOLOGIES
+from src.typology_prediction import predict_typology_probabilities, most_probable_typology, middle_housing_probability
+from src.figures import draw_row_shares
+from src.public_data import download_if_missing
+
+EXPERIMENT_PATH = Path("/Users/legariapena.j/Documents/imageable-labeling-platform/notebooks/2026_11_15_archetype_classification_salazar_miranda_et_al")
+DATA_PATH = EXPERIMENT_PATH/"data"
+DATASET_PATH = DATA_PATH/"typology_dataset"
+IMAGES_TABLE_PATH = DATA_PATH/"typology_images.csv"
+BEST_WEIGHTS_PATH = DATA_PATH/"training_runs"/"typology_classifier"/"weights"/"best.pt"
+BOSTON_PROBABILITIES_PATH = DATA_PATH/"boston_typology_probabilities.csv"
+TRACTS_PATH = download_if_missing("https://www2.census.gov/geo/tiger/TIGER2022/TRACT/tl_2022_25_tract.zip", DATA_PATH/"census"/"tl_2022_25_tract.zip")
+
+SRC_DATA_PATH = Path("/Users/legariapena.j/Library/CloudStorage/GoogleDrive-legariapena.j@husky.neu.edu/Shared drives/Cool and Carbon Free Africa/Building Image Datasets/data")
+BOSTON_FOOTPRINTS_PATH = SRC_DATA_PATH/"boston"/"footprints"/"labelled_buildings_meters.geojson"
+BOSTON_IMAGES_PATH = SRC_DATA_PATH/"boston"
+
+CARTO_API_KEY = os.environ.get("CARTO_API_KEY")
+DEVICE = "mps"
+MASSACHUSETTS_METERS_CRS = "EPSG:26986"
+
+TYPOLOGY_COLORS = {
+    "Courtyard_building": "#4393C3",
+    "Duplex": "#FDAE61",
+    "Multiplex": "#66C2A5",
+    "Side_by_Side_Duplex": "#D53E4F",
+    "Stacked_Fourplex": "#9E6DB0",
+    "Stacked_Triplex": "#ABD9E9",
+    "Town_house": "#F46D43",
+    "Other": "#C4C4C4",
+}
+
+model = YOLO(BEST_WEIGHTS_PATH)
+images = pd.read_csv(IMAGES_TABLE_PATH)
+```
+
+The colors are the ones the authors use in their figures.
+
+### The test images of the paper
+
+These images never took part in the training. Their typology is the one the research assistant gave every box in the image.
+
+```{python}
+test_images = images[images["split"] == "test"].reset_index(drop = True)
+test_paths = [DATASET_PATH/"test"/typology/f"{panoid}_{heading}.jpg" for panoid, heading, typology in zip(test_images["panoid"], test_images["heading"], test_images["typology"])]
+
+test_probabilities = predict_typology_probabilities(model, test_paths, DEVICE)
+test_images["predicted_typology"] = most_probable_typology(test_probabilities)
+
+typology_accuracy = (test_images["predicted_typology"] == test_images["typology"]).mean()
+middle_housing_accuracy = ((test_images["predicted_typology"] == "Other") == (test_images["typology"] == "Other")).mean()
+
+counts = pd.crosstab(
+    test_images["typology"].map(TYPOLOGY_NAMES),
+    test_images["predicted_typology"].map(TYPOLOGY_NAMES),
+).reindex(index = TYPOLOGY_NAMES.values(), columns = TYPOLOGY_NAMES.values(), fill_value = 0)
+counts = counts[counts.sum(axis = 1) > 0]
+
+figure, axis = plt.subplots(figsize = (7, 5.5))
+draw_row_shares(counts, axis, row_label = "Typology of the research assistant", column_label = "Typology of the classifier")
+plt.show()
+
+print(f"On the {len(test_images)} test images, the classifier finds the typology of the research assistant in {100*typology_accuracy:.0f} % of them, and it tells middle housing from other buildings in {100*middle_housing_accuracy:.0f} %.")
+```
+
+The paper reports 81 % and 94 % on its 392 test images, for boxes instead of whole images. Only the 75 test images that still exist on Street View and hold a single typology are here, so a few images move these shares by several points.
+
+### Classifying the Boston buildings
+
+The Imageable photos of Boston are 640 × 640 Street View images, with the camera turned towards one building. Photo `building_N` belongs to row N of the footprints. Some photos are empty files on the Drive, for buildings without a Street View image, and we leave those buildings out.
+
+```{python}
+def get_image_path(building_id):
+    n = int(building_id.split("_")[-1])
+    batch = (n - 1)//1000
+    folder = f"Images {batch*1000 if batch > 0 else 1} - {(batch + 1)*1000}"
+    return BOSTON_IMAGES_PATH/folder/building_id/"image.jpg"
+
+def has_photo(image_path):
+    return image_path.exists() and image_path.stat().st_size > 0
+
+boston_buildings = gpd.read_file(BOSTON_FOOTPRINTS_PATH)
+boston_buildings["building_id"] = [f"building_{i + 1}" for i in range(len(boston_buildings))]
+boston_buildings["image_path"] = boston_buildings["building_id"].map(get_image_path)
+boston_buildings = boston_buildings[boston_buildings["image_path"].map(has_photo)].reset_index(drop = True)
+
+if not BOSTON_PROBABILITIES_PATH.exists():
+    boston_probabilities = predict_typology_probabilities(model, list(boston_buildings["image_path"]), DEVICE)
+    boston_probabilities.insert(0, "building_id", boston_buildings["building_id"])
+    boston_probabilities.to_csv(BOSTON_PROBABILITIES_PATH, index = False)
+
+boston_probabilities = pd.read_csv(BOSTON_PROBABILITIES_PATH).set_index("building_id").loc[boston_buildings["building_id"]]
+boston_buildings["typology"] = most_probable_typology(boston_probabilities).to_numpy()
+boston_buildings["typology_probability"] = boston_probabilities.max(axis = 1).to_numpy()
+boston_buildings["middle_housing_probability"] = middle_housing_probability(boston_probabilities).to_numpy()
+boston_buildings["footprint_area"] = boston_buildings.to_crs(MASSACHUSETTS_METERS_CRS).area
+```
+
+### The typologies of Boston
+
+The names of the typologies are the ones of the paper, and they already mean something to people: they describe how the dwelling units of a building are attached. The table gives, for each typology, how the paper describes its units and what its Boston buildings look like.
+
+```{python}
+UNITS_OF_TYPOLOGY = {
+    "Courtyard_building": "units organized around a courtyard",
+    "Duplex": "two units, stacked, sharing a front entry",
+    "Multiplex": "several units around a shared circulation",
+    "Side_by_Side_Duplex": "two units side by side, each with its own entrance",
+    "Stacked_Fourplex": "four units, stacked, sharing a front entry",
+    "Stacked_Triplex": "three units, stacked, sharing a front entry",
+    "Town_house": "units side by side, each with its own front entry",
+    "Other": "any other building",
+}
+
+by_typology = boston_buildings.groupby("typology")
+pd.DataFrame({
+    "units": UNITS_OF_TYPOLOGY,
+    "buildings": by_typology.size(),
+    "share (%)": (100*by_typology.size()/len(boston_buildings)).round(1),
+    "mean height (m)": by_typology["height_meters"].mean().round(1),
+    "mean footprint area (m²)": by_typology["footprint_area"].mean().round(0),
+    "most common land use": by_typology["Land_Use"].agg(lambda land_uses: land_uses.value_counts().index[0]),
+}).reindex(list(TYPOLOGY_NAMES)).rename(index = TYPOLOGY_NAMES)
+```
+
+```{python}
+middle_housing_share = boston_buildings["typology"].isin(MIDDLE_HOUSING_TYPOLOGIES).mean()
+print(f"{100*middle_housing_share:.1f} % of the {len(boston_buildings)} Boston buildings are middle housing by their most probable typology, and their mean probability of middle housing is {boston_buildings['middle_housing_probability'].mean():.2f}.")
+```
+
+### Typologies and land use
+
+The footprints carry the land use of the City of Boston. It counts dwelling units, not form, so it plays the role of the assessor records of the paper: a two-family house should look like a duplex, and a three-family house like a stacked triplex, the Boston triple-decker.
+
+```{python}
+LAND_USE_NAMES = {
+    "R1": "R1 one-family",
+    "R2": "R2 two-family",
+    "R3": "R3 three-family",
+    "R4": "R4 four to six units",
+    "A": "A apartments, seven or more units",
+    "CM": "CM condominium building",
+}
+
+residential = boston_buildings[boston_buildings["Land_Use"].isin(LAND_USE_NAMES)]
+land_use_counts = pd.crosstab(
+    residential["Land_Use"].map(LAND_USE_NAMES),
+    residential["typology"].map(TYPOLOGY_NAMES),
+).reindex(index = LAND_USE_NAMES.values(), columns = TYPOLOGY_NAMES.values(), fill_value = 0)
+
+figure, axis = plt.subplots(figsize = (8, 4.5))
+draw_row_shares(land_use_counts, axis, row_label = "Land use of the City of Boston", column_label = "Typology of the classifier")
+plt.show()
+```
+
+Most two-family houses are duplexes, stacked or side by side, and a quarter of the three-family houses are stacked triplexes, the Boston triple-decker. The classifier also calls half of the one-family houses duplexes. The authors classify by facade, so a house that was converted to one family keeps the form of a duplex, but the examples at the end of this notebook show that the classifier also makes plain mistakes.
+
+### The typologies on a map
+
+Each footprint is one of the Boston buildings, colored by its most probable typology. The footprints are drawn 10 m larger than they are, so that the small ones show at the scale of the city.
+
+```{python}
+display_footprints_categorical(
+    boston_buildings.assign(typology_name = boston_buildings["typology"].map(TYPOLOGY_NAMES)),
+    column = "typology_name",
+    colors = [TYPOLOGY_COLORS[typology] for typology in TYPOLOGY_NAMES],
+    category_order = list(TYPOLOGY_NAMES.values()),
+    width = 14,
+    height = 7,
+    annot_fontsize = 10,
+    n_rows_legend = 2,
+    buffer_meters = 10,
+    add_basemap = True,
+    basemap_source = "CartoDB.PositronNoLabels",
+    basemap_api_key = CARTO_API_KEY,
+    dpi = 150,
+)
+```
+
+The paper maps the share of middle housing per census tract. Here is the same map for the Boston tracts with at least 20 of our buildings: the mean probability of middle housing of the buildings of each tract.
+
+```{python}
+MIN_BUILDINGS_PER_TRACT = 20
+
+points = boston_buildings.to_crs(MASSACHUSETTS_METERS_CRS)
+points["geometry"] = points.representative_point()
+tracts = gpd.read_file(f"zip://{TRACTS_PATH}").to_crs(MASSACHUSETTS_METERS_CRS)
+points_in_tracts = gpd.sjoin(points, tracts[["GEOID", "geometry"]], how = "inner", predicate = "within")
+tract_shares = points_in_tracts.groupby("GEOID").agg(
+    buildings = ("building_id", "size"),
+    middle_housing_probability = ("middle_housing_probability", "mean"),
+)
+tract_shares = tracts.merge(tract_shares[tract_shares["buildings"] >= MIN_BUILDINGS_PER_TRACT], on = "GEOID")
+
+display_footprints_continuous(
+    tract_shares,
+    column = "middle_housing_probability",
+    cmap = cmc.batlow,
+    width = 14,
+    height = 7,
+    colorbar_label = "Mean probability of middle housing",
+    colorbar_fontsize = 12,
+    colorbar_orientation = "horizontal",
+    add_basemap = True,
+    basemap_source = "CartoDB.PositronNoLabels",
+    basemap_api_key = CARTO_API_KEY,
+    dpi = 150,
+)
+```
+
+### The wheel of the typologies
+
+The wheel summarizes each typology in Boston: its share of the buildings, the mean height (ground truth) and footprint area of its buildings, its most common land use, and the footprint and photo of the residential building that the classifier gives the highest probability of that typology.
+
+```{python}
+def get_typology_wheel_elements(typology):
+    buildings = boston_buildings[boston_buildings["typology"] == typology]
+    group_name = TYPOLOGY_NAMES[typology]
+    land_use_shares = buildings["Land_Use"].value_counts(normalize = True)
+    residential_buildings = buildings[buildings["Land_Use"].isin(LAND_USE_NAMES)]
+    most_probable_building = residential_buildings.loc[residential_buildings["typology_probability"].idxmax()]
+    return [
+        WheelElement(data = 100*len(buildings)/len(boston_buildings), group_name = group_name, feature_name = "Buildings (%)"),
+        WheelElement(data = buildings["height_meters"].mean(), group_name = group_name, feature_name = "Height (m)"),
+        WheelElement(data = buildings["footprint_area"].mean(), group_name = group_name, feature_name = "Footprint area (m²)"),
+        WheelElement(f"{land_use_shares.index[0]} ({100*land_use_shares.iloc[0]:.1f} %)", group_name = group_name, feature_name = "Land use"),
+        WheelElement(most_probable_building["geometry"], group_name = group_name, feature_name = "Footprint"),
+        WheelElement(np.array(Image.open(most_probable_building["image_path"])), group_name = group_name, feature_name = "Image"),
+    ]
+
+typologies_in_boston = [typology for typology in TYPOLOGY_NAMES if (boston_buildings["typology"] == typology).any()]
+all_elements = []
+for typology in typologies_in_boston:
+    all_elements.extend(get_typology_wheel_elements(typology))
+
+visualization = WheelVisualization(
+    all_elements,
+    radius_size = 40,
+    image_scale = 0.6,
+    image_outer_boost = 1.2,
+    reduction_factor = 0.6
+    )
+
+visualization.draw_wheel(
+    cmap = cmc.batlow,
+    radial_alpha = 0.1,
+    circle_linewidth = 0.7,
+    figure_height = 12,
+    figure_width = 12,
+    group_label_boost = 2.3,
+    wedge_gamma = 0.6,
+    n_ticks = 3)
+```
+
+### Examples of each typology
+
+The five buildings with the highest probability of each typology that stand at least 100 m apart. Neighboring buildings often share the same street front in their photos, and the distance keeps each building to one photo.
+
+```{python}
+EXAMPLES_PER_TYPOLOGY = 5
+MIN_DISTANCE_BETWEEN_EXAMPLES = 100
+
+def get_examples(typology):
+    candidates = boston_buildings[boston_buildings["typology"] == typology].sort_values("typology_probability", ascending = False, kind = "stable")
+    locations = candidates.to_crs(MASSACHUSETTS_METERS_CRS).representative_point()
+    chosen = []
+    for index, location in locations.items():
+        if all(location.distance(locations[other]) >= MIN_DISTANCE_BETWEEN_EXAMPLES for other in chosen):
+            chosen.append(index)
+        if len(chosen) == EXAMPLES_PER_TYPOLOGY:
+            break
+    return candidates.loc[chosen]
+
+figure, axes = plt.subplots(len(typologies_in_boston), EXAMPLES_PER_TYPOLOGY, figsize = (2.2*EXAMPLES_PER_TYPOLOGY, 2.3*len(typologies_in_boston)))
+for row, typology in enumerate(typologies_in_boston):
+    examples = get_examples(typology)
+    for column in range(EXAMPLES_PER_TYPOLOGY):
+        axis = axes[row, column]
+        axis.set_axis_off()
+        if column < len(examples):
+            example = examples.iloc[column]
+            axis.imshow(Image.open(example["image_path"]))
+            axis.set_title(f"{example['typology_probability']:.2f}, {example['Land_Use']}", fontsize = 8)
+    axes[row, 0].text(-0.08, 0.5, TYPOLOGY_NAMES[typology], transform = axes[row, 0].transAxes, rotation = 90, ha = "right", va = "center", fontsize = 10)
+plt.tight_layout()
+plt.show()
+```
+
+The title of each photo is the probability of the typology and the land use of the building. The most confident side-by-side duplexes are commercial and industrial buildings (land use C and I), not houses.

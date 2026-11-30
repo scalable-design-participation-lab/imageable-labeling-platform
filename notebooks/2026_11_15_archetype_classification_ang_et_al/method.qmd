@@ -1,0 +1,96 @@
+---
+title: Smart meter archetypes (method)
+date: 2026-11-15
+---
+Ang, Y. Q., Berzolla, Z., & Reinhart, C. (2023). Smart meter-based archetypes for socioeconomically sensitive urban building energy modeling. *Building and Environment*, 246, 110991. <https://doi.org/10.1016/j.buildenv.2023.110991>. The authors did not have permission to share their data, and they did not publish code.
+
+This folder has four notebooks. This one explains the method. Then:
+
+1. `data_preparation.qmd` builds the load profiles and the features.
+2. `model_training.qmd` clusters the load profiles and trains the classifiers.
+3. `model_test.qmd` tests the classifiers and gives an energy archetype to the Boston buildings.
+
+### The perspective: energy use
+
+The paper comes from urban building energy modeling (UBEM). A UBEM simulates the energy use of every building of a city with a physics-based building energy model, so that a city can see which retrofits, new construction or renewable energy would cut the most energy and carbon, and in which buildings.
+
+A city has too many buildings to describe each one, so a UBEM groups them into archetypes: buildings with similar physical characteristics share one simulation template, with the same construction, systems and usage schedules. Modelers usually define the archetypes by building age and use, for example a single-family home built before 1940.
+
+The archetypes of this paper are archetypes of energy use: groups of homes whose hourly electricity has the same shape across the day and across the seasons. The authors call the schedule of each group a *persona*.
+
+### The problem the classification solves
+
+UBEMs describe the physical building and ignore who lives in it. A low-income home built before the 1940s gets the same template as one in an affluent neighborhood. The authors argue that this matters:
+
+1. Occupant behavior changes the energy use of a building, and it is a main cause of the gap between simulated and measured energy.
+2. Low-income households spend a larger share of their income on energy (8.1 % against 2.3 % for other households in the U.S. in 2020), and money, not comfort, may decide how much they heat or cool.
+3. Uncalibrated UBEMs predict the energy of a whole city within about 20 %, because the errors of single buildings cancel out. It is not clear whether they still give good retrofit advice for specific buildings and groups, such as low-income homes, where the energy use may be well over or under the prediction.
+
+Previous work added socioeconomic factors to UBEMs, but none used measured energy data to build census-based templates. So the classification answers a need of energy policy: retrofit programs with billions of dollars behind them need archetypes that reflect the lived reality of the occupants. It also has to respect privacy, since measured energy data exists only for a few homes, and the archetypes must reach every building from data that cities already publish.
+
+### The data
+
+1. **Smart meter data.** Hourly electricity of 229 homes in Evanston and 169 homes in Des Plaines, two cities of Cook County (Illinois), in 2017, after removing missing and incomplete readings. That is about 1.3 % of the residential units of both cities. The cities have similar housing but different incomes: the income per person is 37 % higher in Evanston.
+2. **Building characteristics.** The property tax assessor data of Cook County: property class, neighborhood code, building age, number of rooms, attic type, basement type, wall material, roof material, central air conditioning, central heating and other heating provisions.
+3. **Socioeconomic data.** The census data of the block group of each building: median home value, median income, median age, and the percentage of rental and of owner-occupied units.
+4. **Geometry**, for the simulation: the building footprints of the cities, and heights from LiDAR, the mean of 100 random points inside each footprint.
+
+The method only covers residential buildings.
+
+### The method
+
+The paper has five steps (its Figure 1):
+
+1. **Clustering.** For each home they kept the 96 hourly values of the two consecutive coldest days (Friday 6 and Saturday 7 January) and the two consecutive hottest days (Friday 21 and Saturday 22 July) of 2017, so that each profile has a weekday and a weekend day in winter and in summer. They subtracted from every hour the lowest hour of its day, which they call *baseload de-minimization*: the lowest hour stands for the devices that are always on, like the refrigerator, and what is left is the use that depends on the occupants. Then they normalized the profiles and clustered them with k-means and the dynamic time warping (DTW) distance, with the `tslearn` package. DTW lets two profiles align in time, so the same peak at 7 and at 8 in the morning counts as similar. They chose the number of clusters with the error sum of squares and the silhouette score, and kept four clusters.
+2. **Urban building geometry**, from the footprints and the LiDAR heights.
+3. **Persona schedules.** The center of each cluster became an hourly schedule between 0 and 1 for lighting, equipment, heating and cooling, for winter and summer weekdays and weekends.
+4. **Assigning the personas.** They trained three tree-based classifiers (Random Forest, Extra Trees and XGBoost) that predict the cluster of a home from its building characteristics and socioeconomic data. They split the homes 80/20 into training and test sets, filled the missing values of the test set with the median or the most common value, and tuned each model with Bayesian optimization. The Random Forest was the best, with 85 % training and 60 % test accuracy. It then gave every residential building of both cities one cluster, and with it a template and a persona schedule.
+5. **Simulation.** The UBEM of both cities, with Rhinoceros, the Urban Modeling Interface and EnergyPlus.
+
+### What they found
+
+The four clusters, with the descriptions of the authors:
+
+| Cluster | Homes in Evanston | Homes in Des Plaines | Description |
+|---|---|---|---|
+| 1, "exurban, upper middle class" | 28 | 15 | early afternoon peak; highest median income and age |
+| 2, "working 9-to-5" | 135 | 82 | the typical profile, low in the morning and rising towards the evening |
+| 3, "young, lower-income" | 7 | 0 | high winter use, possibly electric space heaters; lowest median age and income, 57 % renters |
+| 4, "high energy users" | 59 | 72 | like cluster 2 with higher peaks; fewest renters |
+
+Building age and the number of rooms were the most important features, followed by four socioeconomic ones: median home value, median income, the rental percentage and median age. With the persona schedules instead of the default schedules, the simulated energy use intensity of the residential buildings rose by about 10 % in Evanston and 2.5 % in Des Plaines.
+
+### What the classification sees, and what it does not
+
+1. Each building gets one cluster, and every building of a cluster gets the same schedule, although the homes of a cluster vary.
+2. The socioeconomic data comes from the block group, the finest level that the census publishes, so all the buildings of a block group share these values.
+3. The meters measured electricity only. Homes that heat with gas use little electricity in winter, and the clustering groups them together.
+4. The data is from 2017, before COVID-19 changed when people stay at home.
+
+### What we do here
+
+The smart meter data is not public. So we change four things:
+
+1. **ResStock instead of smart meters.** ResStock (NREL) samples dwelling units that represent the housing stock of each region, and simulates their energy use every 15 minutes with occupant schedules. We take the 1,056 occupied dwelling units of Boston in the 2025 release 1, simulated with the weather of 2018, and sum their electricity to hours. These are simulated profiles, not measurements, so our clusters show the behavior that ResStock assumes, not the lived reality that the paper measured.
+2. **The days of 2018.** With the weather file of ResStock for Suffolk County, the coldest Friday and Saturday of 2018 are 5 and 6 January, and the hottest are 29 and 30 June.
+3. **The features.** The classifier trains on the ResStock units and labels the Boston buildings, so both need the same features. The table below matches them.
+4. **We stop after step four.** We build the archetypes and assign them, but we do not build the persona schedules or run an energy simulation.
+
+The buildings that we label are the 7,913 residential buildings among the 10,000 Imageable Boston buildings.
+
+| Feature of the paper | ResStock unit (training) | Boston building (labeling) |
+|---|---|---|
+| building age | 2018 minus the middle year of `in.vintage` (1930 for "before 1940") | 2018 minus `YR_BUILT` of the assessment |
+| property class | `in.geometry_building_type_recs`: single-family (detached or attached), 2 to 4 dwellings, 5 or more | land use: R1 single-family; R2 and R3 two to four; R4 and A five or more; a condominium building by its number of units |
+| number of rooms | `in.bedrooms` | `BED_RMS` per dwelling |
+| size of the property | `in.sqft..ft2`, the floor area of the unit | `LIVING_AREA` per dwelling |
+| number of floors | `in.geometry_stories` | `RES_FLOOR` |
+| central air conditioning | `in.hvac_cooling_type` is central AC or a ducted heat pump | `AC_TYPE` is C, central AC |
+| central heating | `in.hvac_heating_type` is ducted | `HEAT_TYPE` is F, forced hot air |
+| other heating provisions | `in.heating_fuel` is electricity | `HEAT_TYPE` is E, electric, or P, heat pump |
+| median income of the block group | `in.representative_income`, the income of the household | median household income of the block group (ACS 2022, table B19013) |
+| rental and ownership percentages of the block group | `in.tenure` is renter | `OWN_OCC` is N: no owner lives in the building |
+
+ResStock has no equivalent of the neighborhood code, the attic, basement, wall and roof types, the median home value or the median age, so we leave them out. The paper gave the classifier the parcel area of the tax data, while we give it the floor area per dwelling and the number of floors, both from the assessment for the Boston buildings.
+
+Two of the features change their level between training and labeling. For a ResStock unit, income and tenure describe the household. For a Boston building, the income is the median of its block group, as in the paper, and the tenure is whether an owner lives in the building. In Boston the assessment leaves bedrooms, air conditioning and heating empty for most four-to-six-family and apartment buildings, and we fill them as the authors filled their missing values. A condominium building takes these values from its units.

@@ -1,0 +1,197 @@
+---
+title: Smart meter archetypes (model training)
+jupyter: imageable-labeling-platform
+date: 2026-11-15
+execute:
+    warning: false
+---
+The method has two models, and this notebook trains both:
+
+1. A clustering of the load profiles, which finds the energy archetypes. This is the first step of the paper.
+2. A classifier that predicts the archetype of a dwelling unit from its building and socioeconomic features, so that buildings without a load profile get an archetype too. This is the fourth step of the paper.
+
+`model_test.qmd` tests the classifier and labels the Boston buildings.
+
+### Opening the data
+
+```{python}
+from pathlib import Path
+import numpy as np
+import pandas as pd
+import matplotlib.pyplot as plt
+import joblib
+from sklearn.model_selection import train_test_split
+from sklearn.ensemble import RandomForestClassifier, ExtraTreesClassifier
+from xgboost import XGBClassifier
+from skopt import BayesSearchCV
+from skopt.space import Integer, Real
+from src.archetype_clustering import cluster_load_profiles, clustering_scores
+from src.building_features import FEATURES
+
+EXPERIMENT_PATH = Path("/Users/legariapena.j/Documents/imageable-labeling-platform/notebooks/2026_11_15_archetype_classification_ang_et_al")
+DATA_PATH = EXPERIMENT_PATH/"data"
+LOAD_PROFILES_PATH = DATA_PATH/"load_profiles.csv"
+RESSTOCK_FEATURES_PATH = DATA_PATH/"resstock_features.csv"
+RESSTOCK_METADATA_PATH = DATA_PATH/"resstock"/"MA_upgrade0.parquet"
+CLUSTERING_SCORES_PATH = DATA_PATH/"clustering_scores.csv"
+CLUSTERS_PATH = DATA_PATH/"clusters.csv"
+CLUSTERING_MODEL_PATH = DATA_PATH/"clustering_model.joblib"
+CLASSIFIERS_PATH = DATA_PATH/"archetype_classifiers.joblib"
+
+SEED = 0
+
+load_profiles = pd.read_csv(LOAD_PROFILES_PATH, index_col = "bldg_id")
+resstock_unit_features = pd.read_csv(RESSTOCK_FEATURES_PATH, index_col = "bldg_id").loc[load_profiles.index]
+```
+
+### How many clusters
+
+The authors clustered the profiles with k-means and the dynamic time warping (DTW) distance. The Euclidean distance compares hour 10 of one profile with hour 10 of the other. DTW lets one profile stretch or shift in time to align with the other, so two homes with the same morning peak at 7 and at 8 count as similar. They used the `tslearn` package, which also averages each cluster with DTW, and we do the same.
+
+They chose the number of clusters with two scores, for 2 to 10 clusters:
+
+1. The error sum of squares (SSE): the sum of the squared DTW distances between each profile and the center of its cluster. It always falls when we add clusters, and we look for the knee where it stops falling fast.
+2. The mean silhouette score: for each profile, how much closer it is to its own cluster than to the nearest other cluster, between -1 and 1. Higher is better.
+
+```{python}
+NUMBERS_OF_CLUSTERS = list(range(2, 11))
+
+if not CLUSTERING_SCORES_PATH.exists():
+    clustering_scores(load_profiles, NUMBERS_OF_CLUSTERS, seed = SEED).to_csv(CLUSTERING_SCORES_PATH)
+scores = pd.read_csv(CLUSTERING_SCORES_PATH, index_col = "number_of_clusters")
+
+figure, (error_axis, silhouette_axis) = plt.subplots(1, 2, figsize = (10, 3.5))
+error_axis.plot(scores.index, scores["sum_of_squared_errors"], marker = "o", color = "black")
+error_axis.set_ylabel("Error sum of squares")
+silhouette_axis.plot(scores.index, scores["silhouette_score"], marker = "o", color = "black")
+silhouette_axis.set_ylabel("Mean silhouette score")
+for axis in (error_axis, silhouette_axis):
+    axis.set_xlabel("Number of clusters")
+    axis.spines[["top", "right"]].set_visible(False)
+plt.tight_layout()
+plt.show()
+
+scores.round(3)
+```
+
+As in the paper, the silhouette score is highest at 2 clusters, where the error sum of squares is also the largest. The error falls fast up to 4 clusters and by less than 0.03 for each cluster we add after that, and the silhouette score is the same at 4 and 5 clusters and drops after 5. So we keep 4 clusters, the number of the paper.
+
+```{python}
+NUMBER_OF_CLUSTERS = 4
+
+clustering_model = cluster_load_profiles(load_profiles, NUMBER_OF_CLUSTERS, seed = SEED)
+clusters = pd.Series(clustering_model.labels_ + 1, index = load_profiles.index, name = "cluster")
+clusters.to_csv(CLUSTERS_PATH)
+joblib.dump(clustering_model, CLUSTERING_MODEL_PATH)
+```
+
+### The energy archetypes
+
+Each panel shows the profiles of one cluster in grey and its center in red, as in Figure 8 of the paper. The first 48 hours are the coldest Friday and Saturday (blue), and the last 48 hours the hottest Friday and Saturday (orange).
+
+```{python}
+rows_of_panels = int(np.ceil(NUMBER_OF_CLUSTERS/2))
+figure, axes = plt.subplots(rows_of_panels, 2, figsize = (11, 3.25*rows_of_panels), sharex = True, sharey = True, squeeze = False)
+for axis in axes.flat[NUMBER_OF_CLUSTERS:]:
+    axis.set_visible(False)
+for cluster, axis in zip(range(1, NUMBER_OF_CLUSTERS + 1), axes.flat):
+    members = load_profiles[clusters == cluster]
+    axis.axvspan(0, 48, color = "#1f77b4", alpha = 0.08)
+    axis.axvspan(48, 96, color = "#ff7f0e", alpha = 0.08)
+    axis.plot(members.to_numpy().T, color = "black", alpha = 0.04, linewidth = 0.6)
+    axis.plot(clustering_model.cluster_centers_[cluster - 1].ravel(), color = "#d62728", linewidth = 1.6)
+    axis.set_title(f"Cluster {cluster} ({len(members)} units)", loc = "left")
+    axis.spines[["top", "right"]].set_visible(False)
+for axis in axes[-1]:
+    axis.set_xlabel("Hour of the profile")
+for axis in axes[:, 0]:
+    axis.set_ylabel("Normalized load")
+plt.tight_layout()
+plt.show()
+```
+
+The authors described their clusters with the demographics of the homes in them (their Table 1). These are ours, from the features of the ResStock units:
+
+```{python}
+GAS_OR_OIL = ["Natural Gas", "Fuel Oil"]
+
+heating_fuel = pd.read_parquet(RESSTOCK_METADATA_PATH, columns = ["bldg_id", "in.heating_fuel"]).set_index("bldg_id")["in.heating_fuel"]
+described = resstock_unit_features.assign(
+    cluster = clusters,
+    gas_or_oil_heating = heating_fuel.loc[resstock_unit_features.index].isin(GAS_OR_OIL).astype(int),
+)
+pd.DataFrame({
+    "units": described.groupby("cluster").size(),
+    "median household income ($)": described.groupby("cluster")["household_income"].median().round(-3),
+    "renters (%)": (100*described.groupby("cluster")["renter"].mean()).round(0),
+    "median building age (years)": described.groupby("cluster")["building_age"].median(),
+    "median floor area per dwelling (ft²)": described.groupby("cluster")["floor_area_per_dwelling"].median().round(0),
+    "single-family (%)": (100*described.groupby("cluster")["single_family"].mean()).round(0),
+    "five or more dwellings (%)": (100*described.groupby("cluster")["five_or_more_dwellings"].mean()).round(0),
+    "electric heating (%)": (100*described.groupby("cluster")["electric_heating"].mean()).round(0),
+    "gas or oil heating (%)": (100*described.groupby("cluster")["gas_or_oil_heating"].mean()).round(0),
+    "central air conditioning (%)": (100*described.groupby("cluster")["central_air_conditioning"].mean()).round(0),
+}).T
+```
+
+### Naming the archetypes
+
+An archetype only helps if its name means something to people. So we name each cluster from its load profile and from the features that set its homes apart in the table above, in the "+" form of the Imageable archetypes:
+
+| Cluster | Load profile | What sets its homes apart | Name |
+|---|---|---|---|
+| 1 | peaks on winter evenings, little use in summer | pre-1940 buildings, 41 % in buildings of five or more dwellings | winter evening peaks + pre-1940 buildings |
+| 2 | high use all day in winter | 73 % electric heating, the lowest median income ($62,000), the most renters (74 %), the smallest dwellings | all-day winter use + electric heating + lower income |
+| 3 | its highest peaks are in summer | post-war buildings (median in the 1950s), half in buildings of five or more dwellings | summer peaks + post-war buildings |
+| 4 | a sharp evening peak every day, highest in summer | 98 % gas or oil heating, the most single-family homes (30 %), the fewest renters (56 %) | daily evening peaks + gas or oil heating + more single-family homes |
+
+The load profiles hold electricity only, as the smart meters of the paper did. A home that heats with gas or oil burns its fuel outside the profile, so the winter of the last archetype looks like its summer.
+
+The all-day winter use archetype is the closest to a cluster of the paper: their "young, lower-income" cluster also had high winter use, the lowest income and the most renters.
+
+### Training the classifiers
+
+The authors trained three tree-based classifiers to predict the cluster from the features: a Random Forest, Extra Trees and XGBoost. They split the units 80/20 into training and test units, tuned the settings of each model with Bayesian optimization, and kept the model with the best test accuracy. We tune each model with 30 rounds of Bayesian optimization, and each round scores a setting with the mean accuracy of a 5-fold cross validation on the training units.
+
+```{python}
+TEST_SHARE = 0.2
+OPTIMIZATION_ROUNDS = 30
+FOLDS = 5
+
+training_ids, test_ids = train_test_split(load_profiles.index, test_size = TEST_SHARE, stratify = clusters, random_state = SEED)
+training_features = resstock_unit_features.loc[training_ids, FEATURES]
+training_clusters = clusters.loc[training_ids] - 1
+
+TREE_SETTINGS = {
+    "n_estimators": Integer(100, 600),
+    "max_depth": Integer(2, 30),
+    "min_samples_leaf": Integer(1, 10),
+    "max_features": Real(0.1, 1.0),
+}
+XGBOOST_SETTINGS = {
+    "n_estimators": Integer(100, 600),
+    "max_depth": Integer(2, 10),
+    "learning_rate": Real(0.01, 0.3, prior = "log-uniform"),
+    "subsample": Real(0.5, 1.0),
+    "colsample_bytree": Real(0.5, 1.0),
+}
+models = {
+    "Random Forest": (RandomForestClassifier(random_state = SEED, n_jobs = -1), TREE_SETTINGS),
+    "Extra Trees": (ExtraTreesClassifier(random_state = SEED, n_jobs = -1), TREE_SETTINGS),
+    "XGBoost": (XGBClassifier(random_state = SEED, n_jobs = -1), XGBOOST_SETTINGS),
+}
+
+if not CLASSIFIERS_PATH.exists():
+    tuned_models = {}
+    for name, (model, settings) in models.items():
+        search = BayesSearchCV(model, settings, n_iter = OPTIMIZATION_ROUNDS, cv = FOLDS, random_state = SEED)
+        search.fit(training_features, training_clusters)
+        tuned_models[name] = search
+    joblib.dump({"models": tuned_models, "training_ids": list(training_ids), "test_ids": list(test_ids)}, CLASSIFIERS_PATH)
+tuned_models = joblib.load(CLASSIFIERS_PATH)["models"]
+
+pd.DataFrame({
+    "cross-validation accuracy (%)": {name: round(100*search.best_score_, 1) for name, search in tuned_models.items()},
+    "best settings": {name: dict(search.best_params_) for name, search in tuned_models.items()},
+})
+```

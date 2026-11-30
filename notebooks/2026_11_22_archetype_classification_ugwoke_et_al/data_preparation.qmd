@@ -1,0 +1,191 @@
+---
+title: House styles of Boston (data preparation)
+author: Uriel Legaria
+jupyter: imageable-labeling-platform
+date: 2026-11-22
+execute:
+    warning: false
+---
+In this notebook I give each of the 10,000 Imageable Boston buildings the style of its house, and I compute the 20 inputs of the classifier. The style is the attribute `BLDG_TYPE` of the Property Assessment of the City of Boston. `method.qmd` describes every dataset.
+
+### Opening the data
+
+```{python}
+from pathlib import Path
+import os
+import pandas as pd
+import geopandas as gpd
+from src.public_data import download_if_missing
+from src.boston_assessment import read_assessment, get_houses, get_id_of_polygon_under_each_footprint
+from src.imageable_features import read_imageable_results, MATERIALS
+from src.sociodemographics import download_block_group_variables, get_sociodemographic_characteristics
+from src.style_training import MIN_HOUSES_PER_STYLE
+
+#Folder of this experiment, where the downloads and the results go
+EXPERIMENT_PATH = Path("/Users/legariapena.j/Documents/imageable-labeling-platform/notebooks/2026_11_22_archetype_classification_ugwoke_et_al")
+DATA_PATH = EXPERIMENT_PATH/"data"
+
+#Folder of the Imageable Boston buildings on the Drive
+BOSTON_PATH = Path("/Users/legariapena.j/Library/CloudStorage/GoogleDrive-legariapena.j@husky.neu.edu/Shared drives/Cool and Carbon Free Africa/Building Image Datasets/data/boston")
+#Geojson with the 10,000 Imageable Boston footprints
+BOSTON_FOOTPRINTS_PATH = BOSTON_PATH/"footprints"/"labelled_buildings_meters.geojson"
+
+#Property Assessment of the City of Boston, fiscal year 2026 (https://data.boston.gov/dataset/property-assessment)
+ASSESSMENT_PATH = download_if_missing(
+    url = "https://data.boston.gov/dataset/e02c44d2-3c64-459c-8fe2-e1ce5f38a035/resource/ee73430d-96c0-423e-ad21-c4cfb54c8961/download/fy2026-property-assessment-data_rev.csv",
+    path = DATA_PATH/"boston"/"fy2026-property-assessment-data_rev.csv"
+)
+#Parcels of Boston, 2025 (https://data.boston.gov/dataset/parcels-2025)
+PARCELS_PATH = download_if_missing(
+    url = "https://data.boston.gov/dataset/d0fe512c-80bd-4ed7-8582-c6ec38aedfa0/resource/604803df-39f0-4c4d-aced-90ec456008c4/download/parcels_2025.zip",
+    path = DATA_PATH/"boston"/"parcels_2025.zip"
+)
+#Census block groups of Massachusetts, 2022
+BLOCK_GROUPS_PATH = download_if_missing(
+    url = "https://www2.census.gov/geo/tiger/TIGER2022/BG/tl_2022_25_bg.zip",
+    path = DATA_PATH/"census"/"tl_2022_25_bg.zip"
+)
+#ACS 2022 variables of the Suffolk County block groups, downloaded once from the Census API
+SOCIODEMOGRAPHICS_PATH = DATA_PATH/"census"/"suffolk_block_groups_acs_2022.csv"
+#Table that this notebook saves
+BOSTON_BUILDINGS_PATH = DATA_PATH/"boston_buildings.gpkg"
+
+CENSUS_KEY = os.environ.get("CENSUS_KEY")
+MASSACHUSETTS_METERS_CRS = "EPSG:26986"
+pd.set_option("display.max_colwidth", None)
+```
+
+### The Property Assessment
+
+This is the table of the City of Boston. It has one row per parcel, and one more row per unit of a condominium. These are the attributes I use, for the first 5 rows.
+
+```{python}
+assessment = read_assessment(ASSESSMENT_PATH)
+print(f"The table has {len(assessment)} rows and {len(assessment.columns)} attributes.")
+assessment[["GIS_ID", "LU", "BLDG_TYPE", "YR_BUILT", "RES_FLOOR", "TT_RMS", "BED_RMS", "FULL_BTH", "KITCHENS", "LIVING_AREA"]].head(5)
+```
+
+The class is the attribute `BLDG_TYPE`. These are its 5 most common values for each residential land use.
+
+```{python}
+LAND_USE_NAMES = {
+    "R1": "R1, one family",
+    "R2": "R2, two families",
+    "R3": "R3, three families",
+    "R4": "R4, four families or more",
+    "A": "A, seven units or more",
+    "CM": "CM, condominium building",
+}
+land_uses = list(LAND_USE_NAMES)
+n_land_uses = len(land_uses)
+rows = []
+for i in range(0, n_land_uses):
+    land_use = land_uses[i]
+    values = assessment.loc[assessment["LU"] == land_use, "BLDG_TYPE"].value_counts()
+    rows.append({
+        "land use": LAND_USE_NAMES[land_use],
+        "most common values of BLDG_TYPE": ", ".join(list(values.index[0:5])),
+    })
+pd.DataFrame(rows).set_index("land use")
+```
+
+For the houses of one, two and three families (R1, R2 and R3), `BLDG_TYPE` is the style of the house. For the other land uses it is the number of units ("111 - APT 4-6 UNITS") or the height ("LR - Low Rise"). So I keep the houses only.
+
+```{python}
+houses = get_houses(assessment)
+print(f"Boston has {len(houses)} houses of one, two or three families.")
+houses[["LU", "BLDG_TYPE", "style", "dwellings", "RES_FLOOR", "rooms_per_dwelling", "bedrooms_per_dwelling"]].head(5)
+```
+
+The style is the text of `BLDG_TYPE` after the code: "CL - Colonial" becomes "Colonial". I also divide the rooms, bedrooms, full bathrooms and living area of a house by its dwellings: 1, 2 or 3.
+
+### Joining the houses to the Imageable footprints
+
+Each footprint takes the parcel under it. The parcels map and the Property Assessment share the parcel id: `MAP_PAR_ID` in the map is `GIS_ID` in the table. Each footprint also takes its census block group. A parcel can hold more than one footprint, for example a house and its garage, so only the largest footprint of each parcel takes the house.
+
+```{python}
+footprints = gpd.read_file(BOSTON_FOOTPRINTS_PATH)
+footprints["building_id"] = [f"building_{i + 1}" for i in range(0, len(footprints))]
+footprints = footprints[["building_id", "Land_Use", "height_meters", "geometry"]].copy()
+
+parcels = gpd.read_file(f"zip://{PARCELS_PATH}")
+block_groups = gpd.read_file(f"zip://{BLOCK_GROUPS_PATH}")
+footprints["GIS_ID"] = get_id_of_polygon_under_each_footprint(
+    footprints = footprints,
+    polygons = parcels,
+    id_column = "MAP_PAR_ID"
+)
+footprints["GEOID"] = get_id_of_polygon_under_each_footprint(
+    footprints = footprints,
+    polygons = block_groups,
+    id_column = "GEOID"
+)
+footprints["footprint_area"] = footprints.to_crs(MASSACHUSETTS_METERS_CRS).area
+largest_footprint_ids = footprints.groupby("GIS_ID")["footprint_area"].idxmax()
+footprints["house_GIS_ID"] = footprints.loc[largest_footprint_ids, "GIS_ID"]
+
+boston_buildings = footprints.join(
+    other = houses,
+    on = "house_GIS_ID"
+)
+is_house = boston_buildings["style"].notna()
+is_smaller_footprint_of_house_parcel = boston_buildings["GIS_ID"].isin(houses.index) & ~is_house
+print(f"{is_house.sum()} of the {len(boston_buildings)} Imageable buildings are houses of one, two or three families. Their median height is {boston_buildings.loc[is_house, 'height_meters'].median():.1f} m.")
+print(f"{is_smaller_footprint_of_house_parcel.sum()} smaller footprints stand on the same parcels. Their median height is {boston_buildings.loc[is_smaller_footprint_of_house_parcel, 'height_meters'].median():.1f} m.")
+```
+
+These are the styles of the Imageable houses. The classes of the classifier are the styles with at least 50 houses.
+
+```{python}
+style_counts = boston_buildings["style"].value_counts().rename("houses").to_frame()
+style_counts["class of the classifier"] = style_counts["houses"] >= MIN_HOUSES_PER_STYLE
+style_counts
+```
+
+### The Imageable inputs
+
+From the Imageable results of each batch of buildings I take the mean distance to the neighbours and the share of 10 classes in the photo of the building. I also keep two shares of the whole photo, the building materials and the ground, to choose which photos `model_test.qmd` shows.
+
+```{python}
+imageable_results = read_imageable_results(BOSTON_PATH)
+boston_buildings = boston_buildings.merge(
+    right = imageable_results,
+    on = "building_id",
+    how = "left"
+)
+boston_buildings[["building_id", "mean_distance_to_neighbors"] + MATERIALS].head(5)
+```
+
+### The block group inputs
+
+The income, age, race and education of the block group of each building come from the ACS 2022 five-year estimates. I download them with `censusdis`, as in the NETS7379 labs. A Hispanic or Latino resident of any race counts only as Hispanic or Latino, and the education share is of the residents aged 25 or more.
+
+```{python}
+if(not SOCIODEMOGRAPHICS_PATH.exists()):
+    block_group_variables = download_block_group_variables(CENSUS_KEY)
+    block_group_variables.to_csv(SOCIODEMOGRAPHICS_PATH)
+block_group_variables = pd.read_csv(
+    filepath_or_buffer = SOCIODEMOGRAPHICS_PATH,
+    dtype = {"GEOID": str},
+    index_col = "GEOID"
+)
+sociodemographics = get_sociodemographic_characteristics(block_group_variables)
+boston_buildings = boston_buildings.join(
+    other = sociodemographics,
+    on = "GEOID"
+)
+sociodemographics.head(5)
+```
+
+### Saving the table
+
+```{python}
+boston_buildings.to_file(BOSTON_BUILDINGS_PATH)
+
+inputs = ["height_meters", "footprint_area", "mean_distance_to_neighbors"] + MATERIALS + list(sociodemographics.columns)
+houses_to_classify = boston_buildings[boston_buildings["style"].isin(list(style_counts.index[style_counts["class of the classifier"]]))]
+print(f"I saved {len(boston_buildings)} buildings. {len(houses_to_classify)} of them are houses of a style with at least {MIN_HOUSES_PER_STYLE} houses.")
+(100*houses_to_classify[inputs].isna().mean()).round(1).rename("houses missing it (%)").to_frame()
+```
+
+The last table gives, for each input, the share of those houses that miss it. `model_training.qmd` fills a missing input with the median of the training houses.

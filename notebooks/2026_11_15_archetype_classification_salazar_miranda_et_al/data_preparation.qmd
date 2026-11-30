@@ -1,0 +1,136 @@
+---
+title: Missing middle housing (data preparation)
+jupyter: imageable-labeling-platform
+date: 2026-11-15
+execute:
+    warning: false
+---
+In this notebook we prepare the Street View images that train and test the typology classifier of Salazar-Miranda and Talen (2026). The method itself is explained in `method.qmd`.
+
+The authors released the predictions of their detector for the 783,838 buildings it found in Chicago. They did not release the boxes that their research assistant drew, the images, or the trained model. So we cannot train their detector again. Instead, we keep the images in which their detector saw buildings of one typology only, and we use that typology as the label of the whole image. The Boston photos that we classify later show one building each, so a classifier of whole images fits them.
+
+### Opening the predictions of the paper
+
+Each row is one building that the detector found in one Street View image. The image is a panorama id and a heading.
+
+```{python}
+from pathlib import Path
+import os
+import pandas as pd
+from src.training_images import (
+    summarize_detections_per_image,
+    select_images_of_a_single_typology,
+    read_test_images,
+    shuffle_candidates_per_typology,
+    take_first_available_per_typology,
+    split_train_and_validation,
+)
+from src.street_view import find_existing_panoramas, download_dataset_images
+
+EXPERIMENT_PATH = Path("/Users/legariapena.j/Documents/imageable-labeling-platform/notebooks/2026_11_15_archetype_classification_salazar_miranda_et_al")
+PAPER_DATA_PATH = EXPERIMENT_PATH/"data"/"missing-middle-housing"/"data"
+DETECTIONS_PATH = PAPER_DATA_PATH/"per_building_mm_probs.csv"
+VALIDATIONS_PATH = PAPER_DATA_PATH/"validations_model2.csv"
+DATASET_PATH = EXPERIMENT_PATH/"data"/"typology_dataset"
+IMAGES_TABLE_PATH = EXPERIMENT_PATH/"data"/"typology_images.csv"
+
+GSV_API_KEY = os.environ["GSV_API_KEY"]
+
+detections = pd.read_csv(DETECTIONS_PATH)
+detections.head(5)
+```
+
+The detector found these many buildings of each typology:
+
+```{python}
+detections["top_class"].value_counts().rename("buildings").to_frame()
+```
+
+### Images with a single typology
+
+We keep an image when the detector found at most three buildings in it, all of the same typology. The most confident box must pass a confidence of 0.4, and every box must give its typology a probability of at least 0.7.
+
+```{python}
+MAX_BUILDINGS_PER_IMAGE = 3
+MIN_CONFIDENCE = 0.4
+MIN_TYPOLOGY_PROBABILITY = 0.7
+
+images = summarize_detections_per_image(detections)
+candidates = select_images_of_a_single_typology(
+    images,
+    max_buildings = MAX_BUILDINGS_PER_IMAGE,
+    min_confidence = MIN_CONFIDENCE,
+    min_typology_probability = MIN_TYPOLOGY_PROBABILITY,
+)
+
+pd.DataFrame({
+    "all images": images["typology"].value_counts(),
+    "images with a single typology": candidates["typology"].value_counts(),
+})
+```
+
+### The test images of the paper
+
+The paper kept 392 images apart to test the detector. The research assistant drew boxes in them, and the detector never saw them in training. 112 of these images still carry the panorama id in their file name, so we can download them again. We keep the ones in which all the boxes share one typology, and we remove their panoramas from the training candidates.
+
+```{python}
+validations = pd.read_csv(VALIDATIONS_PATH)
+test_images = read_test_images(validations)
+test_images["split"] = "test"
+
+candidates = candidates[~candidates["panoid"].isin(test_images["panoid"])]
+
+test_images["typology"].value_counts().rename("test images").to_frame()
+```
+
+### Which panoramas still exist
+
+Google retires old panoramas, so some of the images that the authors used no longer exist. Metadata requests are free, so we first check which panoramas still exist, and then we download only those images. We want 1,400 images of the typology Other and 700 of every middle housing typology. We check up to twice that number of candidates per typology, in random order.
+
+```{python}
+IMAGES_PER_TYPOLOGY = {
+    "Other": 1400,
+    "Courtyard_building": 700,
+    "Duplex": 700,
+    "Multiplex": 700,
+    "Side_by_Side_Duplex": 700,
+    "Stacked_Fourplex": 700,
+    "Stacked_Triplex": 700,
+    "Town_house": 700,
+}
+MAX_CANDIDATES_PER_TYPOLOGY = {typology: 2*n for typology, n in IMAGES_PER_TYPOLOGY.items()}
+SEED = 0
+
+candidates = shuffle_candidates_per_typology(candidates, MAX_CANDIDATES_PER_TYPOLOGY, seed = SEED)
+
+panoids_to_check = list(candidates["panoid"]) + list(test_images["panoid"])
+existing_panoramas = find_existing_panoramas(panoids_to_check, GSV_API_KEY)
+candidates["available"] = candidates["panoid"].map(existing_panoramas)
+test_images["available"] = test_images["panoid"].map(existing_panoramas)
+
+pd.DataFrame({
+    "candidates checked": candidates["typology"].value_counts(),
+    "candidates that still exist": candidates.loc[candidates["available"], "typology"].value_counts(),
+    "test images that still exist": test_images.loc[test_images["available"], "typology"].value_counts(),
+}).fillna(0).astype(int)
+```
+
+### Downloading the images
+
+We split the chosen images into training (90 %) and validation (10 %) images, per typology. Then we download every image into the folder that the classifier reads: `typology_dataset/<split>/<typology>/`.
+
+```{python}
+VALIDATION_SHARE = 0.1
+
+training_images = take_first_available_per_typology(candidates, IMAGES_PER_TYPOLOGY)
+training_images = split_train_and_validation(training_images, VALIDATION_SHARE, seed = SEED)
+
+dataset_images = pd.concat([training_images, test_images[test_images["available"]]], ignore_index = True)
+dataset_images["download"] = download_dataset_images(dataset_images, DATASET_PATH, GSV_API_KEY)
+dataset_images = dataset_images[dataset_images["download"].isin(["downloaded", "already downloaded"])]
+dataset_images.drop(columns = ["available", "download"]).to_csv(IMAGES_TABLE_PATH, index = False)
+
+pd.crosstab(dataset_images["typology"], dataset_images["split"])
+```
+
+The table `typology_images.csv` lists every image of the dataset with its panorama id, heading, typology and split.

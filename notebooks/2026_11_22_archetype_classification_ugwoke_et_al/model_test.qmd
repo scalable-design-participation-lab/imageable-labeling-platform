@@ -1,0 +1,475 @@
+---
+title: House styles of Boston (model test)
+author: Uriel Legaria
+jupyter: imageable-labeling-platform
+date: 2026-11-22
+execute:
+    warning: false
+---
+In this notebook I test the three classifiers of `model_training.qmd` on the 20 % of the houses that they did not see, and I keep the best one. Then I show the styles of the Boston houses on a map, on a wheel and in photos.
+
+### Opening the classifiers and the data
+
+```{python}
+from pathlib import Path
+import os
+import textwrap
+import numpy as np
+import pandas as pd
+import geopandas as gpd
+import matplotlib.pyplot as plt
+import cmcrameri.cm as cmc
+import joblib
+from sklearn.model_selection import StratifiedKFold, cross_val_predict
+from PIL import Image
+from imageable.visualization.wheel_visualization import WheelElement, WheelVisualization
+from imageable.visualization.footprints_2d import display_footprints_categorical
+from src.style_training import read_labelled_houses, FEATURES, SOCIODEMOGRAPHIC_FEATURES, MODEL_NAMES, FOLDS, SEED
+from src.classifier_inputs import get_inputs_table, get_input_name
+from src.imageable_features import get_image_path
+from src.photo_selection import shows_a_building
+from src.figures import draw_row_shares
+
+#Folder of this experiment
+EXPERIMENT_PATH = Path("/Users/legariapena.j/Documents/imageable-labeling-platform/notebooks/2026_11_22_archetype_classification_ugwoke_et_al")
+#Table of the 10,000 Imageable Boston buildings, saved by data_preparation.qmd
+BOSTON_BUILDINGS_PATH = EXPERIMENT_PATH/"data"/"boston_buildings.gpkg"
+#Folder with one classifier file per model, saved by model_training.qmd
+CLASSIFIERS_PATH = EXPERIMENT_PATH/"data"/"classifiers"
+#Style that the best classifier gives each of the 10,000 buildings, saved by this notebook
+BOSTON_STYLES_PATH = EXPERIMENT_PATH/"data"/"boston_predicted_styles.csv"
+#Folder of the Imageable Boston buildings on the Drive, with one photo per building
+BOSTON_PATH = Path("/Users/legariapena.j/Library/CloudStorage/GoogleDrive-legariapena.j@husky.neu.edu/Shared drives/Cool and Carbon Free Africa/Building Image Datasets/data/boston")
+
+CARTO_API_KEY = os.environ.get("CARTO_API_KEY")
+MASSACHUSETTS_METERS_CRS = "EPSG:26986"
+MODEL_KEYS = list(MODEL_NAMES)
+BUILDING_INPUT_COLOR = "#2a78d6"
+SOCIODEMOGRAPHIC_INPUT_COLOR = "#eb6834"
+STYLE_COLORS = ["#2a78d6", "#eb6834", "#1baf7a", "#eda100", "#e87ba4", "#008300", "#6250d6", "#e34948", "#1a9fc0", "#a0662b", "#9c2b55"]
+LAND_USE_NAMES = {
+    "R1": "R1 one family",
+    "R2": "R2 two families",
+    "R3": "R3 three families",
+    "R4": "R4 four families or more",
+    "A": "A apartments, seven units or more",
+    "CM": "CM condominium building",
+    "RC": "RC residential and commercial",
+    "C": "C commercial",
+    "E": "E tax-exempt",
+    "I": "I industrial",
+}
+pd.set_option("display.max_colwidth", None)
+
+labelled = read_labelled_houses(BOSTON_BUILDINGS_PATH)
+houses = labelled["houses"].copy()
+STYLES = labelled["styles"]
+all_buildings = gpd.read_file(BOSTON_BUILDINGS_PATH).set_index("building_id")
+
+classifiers = {}
+n_models = len(MODEL_KEYS)
+for i in range(0, n_models):
+    model_key = MODEL_KEYS[i]
+    classifiers[model_key] = joblib.load(CLASSIFIERS_PATH/f"{model_key}.joblib")
+```
+
+### The inputs and the outputs
+
+The classifier reads these 20 inputs. None of them comes from the Property Assessment.
+
+```{python}
+get_inputs_table()
+```
+
+It predicts one of these 11 styles. The style is the attribute `BLDG_TYPE` of the Property Assessment of the City of Boston (<https://data.boston.gov/dataset/property-assessment>). The table also gives, for the houses of each style, the most common number of dwellings and the medians of their floors and bedrooms per dwelling, from the same table.
+
+```{python}
+def get_most_common_value(values: pd.Series)-> float:
+    return values.value_counts().index[0]
+
+by_style = houses.groupby("style")
+pd.DataFrame({
+    "houses": by_style.size(),
+    "dwellings": by_style["dwellings"].agg(get_most_common_value),
+    "floors": by_style["RES_FLOOR"].median(),
+    "bedrooms per dwelling": by_style["bedrooms_per_dwelling"].median(),
+}).reindex(STYLES).round(1)
+```
+
+### Accuracy on the test houses
+
+The accuracy is the share of the houses whose predicted style is their style. As a reference, the cell also gives the accuracy of always guessing the most common style.
+
+```{python}
+training_ids = classifiers[MODEL_KEYS[0]]["training_ids"]
+test_ids = classifiers[MODEL_KEYS[0]]["test_ids"]
+medians = classifiers[MODEL_KEYS[0]]["medians"]
+style_codes = pd.Series(
+    data = pd.Categorical(values = houses["style"], categories = STYLES).codes,
+    index = houses.index
+)
+training_inputs = houses.loc[training_ids, FEATURES].fillna(medians)
+test_inputs = houses.loc[test_ids, FEATURES].fillna(medians)
+
+rows = []
+for i in range(0, n_models):
+    model_key = MODEL_KEYS[i]
+    best_estimator = classifiers[model_key]["search"].best_estimator_
+    rows.append({
+        "classifier": MODEL_NAMES[model_key],
+        "training accuracy (%)": round(100*best_estimator.score(X = training_inputs, y = style_codes.loc[training_ids]), 1),
+        "test accuracy (%)": round(100*best_estimator.score(X = test_inputs, y = style_codes.loc[test_ids]), 1),
+    })
+accuracies = pd.DataFrame(
+    data = rows,
+    index = MODEL_KEYS
+)
+best_model_key = accuracies["test accuracy (%)"].idxmax()
+best_model = classifiers[best_model_key]["search"].best_estimator_
+
+most_common_style_share = round(100*style_codes.loc[test_ids].value_counts(normalize = True).max())
+print(f"The best classifier on the test houses is the {MODEL_NAMES[best_model_key]}. Always guessing the most common style would be right for {most_common_style_share} % of them.")
+accuracies.set_index("classifier")
+```
+
+The Extra Trees classifier is right for 64.6 % of the test houses, about twice the 31 % of always guessing Conventional. The three classifiers are right for 99.9 to 100 % of their training houses, so they learned those houses much better than they predict new ones.
+
+Each row is the style of a test house, and each column the style that the best classifier predicted, as a share of the row.
+
+```{python}
+predicted_test_codes = best_model.predict(test_inputs)
+test_counts = pd.crosstab(
+    index = pd.Series([STYLES[code] for code in style_codes.loc[test_ids]], name = "style"),
+    columns = pd.Series([STYLES[code] for code in predicted_test_codes], name = "predicted")
+).reindex(index = STYLES, columns = STYLES, fill_value = 0)
+
+figure, axis = plt.subplots(figsize = (10, 8))
+draw_row_shares(
+    counts = test_counts,
+    axis = axis,
+    row_label = "Style in the Property Assessment",
+    column_label = "Style predicted by the classifier"
+)
+plt.show()
+```
+
+The classifier recognizes the Ranch (89 %), Row Middle (79 %) and Two Fam Stack (73 %) houses best. It finds only 4 to 15 % of the Duplexes, Row Ends, Bungalows and Capes, and gives most of them a larger style: 61 % of the Row Ends become Row Middles, 55 % of the Capes become Colonials, and 40 % of the Duplexes become Conventionals.
+
+### Which inputs matter
+
+A tree-based classifier scores an input by how much its splits improve the predictions, summed over all the trees. Blue inputs describe the building, and orange ones its block group.
+
+```{python}
+importances = pd.Series(
+    data = best_model.feature_importances_,
+    index = FEATURES
+).sort_values(ascending = False)
+colors = []
+n_inputs = len(importances.index)
+for i in range(0, n_inputs):
+    if(importances.index[i] in SOCIODEMOGRAPHIC_FEATURES):
+        colors.append(SOCIODEMOGRAPHIC_INPUT_COLOR)
+    else:
+        colors.append(BUILDING_INPUT_COLOR)
+
+figure, axis = plt.subplots(figsize = (10, 4))
+axis.bar(
+    x = [get_input_name(feature) for feature in importances.index],
+    height = importances,
+    color = colors
+)
+axis.set_ylabel("Importance")
+axis.tick_params(axis = "x", rotation = 45)
+plt.setp(axis.get_xticklabels(), ha = "right")
+axis.spines[["top", "right"]].set_visible(False)
+axis.legend(
+    handles = [plt.Rectangle((0, 0), 1, 1, color = BUILDING_INPUT_COLOR), plt.Rectangle((0, 0), 1, 1, color = SOCIODEMOGRAPHIC_INPUT_COLOR)],
+    labels = ["the building", "its block group"],
+    frameon = False
+)
+plt.show()
+```
+
+Height (0.20) and footprint area (0.14) matter most. The seven block group inputs score from 0.03 to 0.04, a little less than most facade materials.
+
+### Styles and land use
+
+The best classifier gives a style to all 10,000 buildings, from the same 20 inputs. It only knows house styles, so it also gives one to apartment, commercial and other buildings. Each row is a land use of the City of Boston, and each column the share of its buildings in each style.
+
+```{python}
+all_inputs = all_buildings[FEATURES].fillna(medians)
+all_probabilities = best_model.predict_proba(all_inputs)
+all_buildings["predicted_style"] = [STYLES[code] for code in all_probabilities.argmax(axis = 1)]
+all_buildings["predicted_style_probability"] = all_probabilities.max(axis = 1)
+all_buildings[["predicted_style", "predicted_style_probability"]].to_csv(BOSTON_STYLES_PATH)
+
+with_land_use = all_buildings[all_buildings["Land_Use"].isin(list(LAND_USE_NAMES))]
+land_use_counts = pd.crosstab(
+    index = with_land_use["Land_Use"].map(LAND_USE_NAMES),
+    columns = with_land_use["predicted_style"]
+).reindex(index = list(LAND_USE_NAMES.values()), columns = STYLES, fill_value = 0)
+
+figure, axis = plt.subplots(figsize = (11, 6))
+draw_row_shares(
+    counts = land_use_counts,
+    axis = axis,
+    row_label = "Land use of the City of Boston",
+    column_label = "Style predicted by the classifier"
+)
+plt.show()
+```
+
+These rows include the houses that the classifier trained on, so they are not a test. Most R1 one-family buildings get Colonial (56 %), the R2 buildings get Conventional (47 %) or Two Fam Stack (41 %), and the R3 buildings get Conventional (41 %) or Decker (38 %). Most other buildings get Row Middle or Conventional. Row Middle has the tallest houses (12.0 m), and height matters most to the classifier.
+
+### The styles on a map
+
+Each footprint is one Imageable house, colored by its style in the Property Assessment. The footprints are drawn 10 m larger than they are, so that the small ones show at the scale of the city.
+
+```{python}
+display_footprints_categorical(
+    houses.reset_index(),
+    column = "style",
+    colors = STYLE_COLORS,
+    category_order = STYLES,
+    width = 14,
+    height = 7,
+    annot_fontsize = 10,
+    n_rows_legend = 3,
+    buffer_meters = 10,
+    add_basemap = True,
+    basemap_source = "CartoDB.PositronNoLabels",
+    basemap_api_key = CARTO_API_KEY,
+    dpi = 150
+)
+```
+
+### Which photos I show
+
+Some Street View photos do not show the building. The camera looks at the ground or the sky, the photo was taken inside a building, or Google blurred the house because its owner asked. So the wheel and the examples only use a photo when four things hold:
+
+1. Google took it. The `metadata.json` file next to each photo gives its source, and the photos that people upload are often taken inside.
+2. Building materials (concrete, glass, plastic, brick, wood, plaster and ceramic) cover at least 25 % of the photo. Imageable measures this share when it segments the photo.
+3. The ground (asphalt, road marking, grass, sand, gravel and cobblestone) covers at most 40 % of the photo.
+4. A blur covers at most 10 % of the middle of the photo, which is its middle half in width and in height. I cut the middle into squares of 32 by 32 pixels. A square is blurred when its pixels barely differ from their neighbours: the variance of its Laplacian is below 10.
+
+```{python}
+houses["image_path"] = [get_image_path(boston_path = BOSTON_PATH, building_id = building_id) for building_id in houses.index]
+photo_shows_a_building = []
+n_houses = len(houses)
+for i in range(0, n_houses):
+    house = houses.iloc[i]
+    photo_shows_a_building.append(shows_a_building(
+        image_path = house["image_path"],
+        building_share_of_photo = house["building_share_of_photo"],
+        ground_share_of_photo = house["ground_share_of_photo"]
+    ))
+houses["photo_shows_a_building"] = photo_shows_a_building
+print(f"The photos of {houses['photo_shows_a_building'].sum()} of the {n_houses} houses pass the four rules.")
+```
+
+The rules miss close-ups of a wall, views down a street or a driveway, houses hidden by trees, and blurs at the side of a photo. So I looked at every photo that the wheel and the examples show, and I left out these by name until every photo showed the house.
+
+```{python}
+#Photos that pass the four rules but do not show the house, found when I looked at the photos of the wheel and the examples
+PHOTOS_LEFT_OUT = {
+    "building_3655": "looks down a driveway",
+    "building_4722": "a driveway between two houses fills the middle",
+    "building_4721": "a driveway between two houses fills the middle",
+    "building_3337": "the gap between two houses fills the middle",
+    "building_2710": "looks down an alley",
+    "building_2711": "looks down an alley",
+    "building_3713": "a driveway between two houses fills the middle",
+    "building_3715": "a driveway between two houses fills the middle",
+    "building_2291": "trees hide the house",
+    "building_9604": "looks down a street",
+    "building_8776": "a close-up of a wall",
+    "building_7067": "looks down an alley",
+    "building_9756": "a tree hides the house",
+    "building_3592": "a blur covers one side",
+    "building_788": "a blur covers one side",
+    "building_782": "a blur and a tree hide the house",
+    "building_5219": "a blur and trees hide the house",
+    "building_4028": "trees hide the house",
+    "building_3348": "a taller house fills the middle",
+    "building_2030": "looks down a driveway",
+    "building_2424": "a driveway fills the middle",
+    "building_4250": "the gap between two houses fills the middle",
+}
+houses["photo_shows_a_building"] = houses["photo_shows_a_building"] & ~houses.index.isin(list(PHOTOS_LEFT_OUT))
+pd.DataFrame({
+    "style": houses.loc[list(PHOTOS_LEFT_OUT), "style"],
+    "why I leave it out": pd.Series(PHOTOS_LEFT_OUT),
+})
+```
+
+For each style I keep the five houses with the highest probability of their own style whose photo passes the rules. The classifier learned its training houses, so it gives many of them a probability near 1. So here each house gets its probabilities from 5-fold cross validation: from a copy of the classifier that did not train on it. Each house I keep stands at least 100 m from all the others, of every style, because neighbouring houses can share the same Street View photo.
+
+```{python}
+EXAMPLES_PER_STYLE = 5
+MIN_DISTANCE_BETWEEN_EXAMPLES = 100
+
+training_probabilities = best_model.predict_proba(training_inputs)
+own_style_training_probabilities = training_probabilities[np.arange(len(training_ids)), style_codes.loc[training_ids]]
+print(f"The classifier gives {round(100*(own_style_training_probabilities >= 0.99).mean())} % of its training houses a probability of 0.99 or more for their own style.")
+
+folds = StratifiedKFold(
+    n_splits = FOLDS,
+    shuffle = True,
+    random_state = SEED
+)
+house_probabilities = cross_val_predict(
+    estimator = best_model,
+    X = houses[FEATURES].fillna(medians),
+    y = style_codes,
+    cv = folds,
+    method = "predict_proba"
+)
+own_style_probabilities = []
+for i in range(0, n_houses):
+    own_style_probabilities.append(house_probabilities[i, style_codes.iloc[i]])
+houses["own_style_probability"] = own_style_probabilities
+locations = houses.to_crs(MASSACHUSETTS_METERS_CRS).representative_point()
+
+def is_far_from_all(
+    building_id: str,
+    chosen_ids: list
+    )-> bool:
+    distances = [locations[building_id].distance(locations[other]) for other in chosen_ids]
+    return len(distances) == 0 or min(distances) >= MIN_DISTANCE_BETWEEN_EXAMPLES
+
+def choose_examples(
+    style: str,
+    chosen_ids: list
+    )-> list:
+    #We go through the houses of a style from the most probable, and keep those with a good photo that stand 100 m from every house chosen before
+    candidates = houses[(houses["style"] == style) & houses["photo_shows_a_building"]].sort_values(
+        by = "own_style_probability",
+        ascending = False,
+        kind = "stable"
+    )
+    examples_of_style = []
+    n_candidates = len(candidates)
+    for i in range(0, n_candidates):
+        building_id = candidates.index[i]
+        if(is_far_from_all(building_id = building_id, chosen_ids = chosen_ids + examples_of_style)):
+            examples_of_style.append(building_id)
+        if(len(examples_of_style) == EXAMPLES_PER_STYLE):
+            break
+    return examples_of_style
+
+examples = {}
+chosen_ids = []
+n_styles = len(STYLES)
+for i in range(0, n_styles):
+    examples_of_style = choose_examples(
+        style = STYLES[i],
+        chosen_ids = chosen_ids
+    )
+    examples[STYLES[i]] = houses.loc[examples_of_style]
+    chosen_ids = chosen_ids + examples_of_style
+```
+
+### The wheel of the styles
+
+The wheel summarizes each style: the median height of its houses, the median household income of their block groups, the most common number of dwellings and the median bedrooms per dwelling. It also shows the footprint and photo of the first of the five examples of the style.
+
+```{python}
+def get_largest_polygon(footprint):
+    #The table stores every footprint as a MultiPolygon, and the wheel draws a Polygon, so we keep the largest part
+    if(footprint.geom_type == "Polygon"):
+        return footprint
+    parts = list(footprint.geoms)
+    largest = parts[0]
+    n_parts = len(parts)
+    for i in range(1, n_parts):
+        if(parts[i].area > largest.area):
+            largest = parts[i]
+    return largest
+
+def get_wheel_label(style: str)-> str:
+    return textwrap.fill(
+        text = style,
+        width = 14
+    )
+
+def get_style_wheel_elements(style: str)-> list:
+    houses_of_style = houses[houses["style"] == style]
+    first_example = examples[style].iloc[0]
+    group_name = get_wheel_label(style)
+    dwellings = int(get_most_common_value(houses_of_style["dwellings"]))
+    bedrooms = round(houses_of_style["bedrooms_per_dwelling"].median(), 1)
+    return [
+        WheelElement(data = houses_of_style["height_meters"].median(), group_name = group_name, feature_name = "Height (m)"),
+        WheelElement(data = houses_of_style["median_household_income"].median()/1000, group_name = group_name, feature_name = "Income ($1,000)"),
+        WheelElement(str(dwellings), group_name = group_name, feature_name = "Dwellings"),
+        WheelElement(str(bedrooms), group_name = group_name, feature_name = "Bedrooms per dwelling"),
+        WheelElement(get_largest_polygon(first_example["geometry"]), group_name = group_name, feature_name = "Footprint"),
+        WheelElement(np.array(Image.open(first_example["image_path"])), group_name = group_name, feature_name = "Image"),
+    ]
+
+all_elements = []
+for i in range(0, n_styles):
+    all_elements.extend(get_style_wheel_elements(STYLES[i]))
+
+visualization = WheelVisualization(
+    all_elements,
+    radius_size = 40,
+    image_scale = 0.65,
+    image_outer_boost = 1.2,
+    reduction_factor = 0.4
+)
+visualization.draw_wheel(
+    cmap = cmc.batlow,
+    radial_alpha = 0.1,
+    circle_linewidth = 0.7,
+    figure_height = 15,
+    figure_width = 13,
+    group_label_boost = 2.6,
+    wedge_gamma = 0.6,
+    n_ticks = 3
+)
+```
+
+### Examples of each style
+
+The paper shows a photo of each reference building. Here are the five examples of each style.
+
+```{python}
+def count_with_noun(
+    count: int,
+    noun: str
+    )-> str:
+    #We write "1 dwelling" and "2 dwellings"
+    if(count == 1):
+        return f"{count} {noun}"
+    return f"{count} {noun}s"
+
+figure, axes = plt.subplots(
+    nrows = n_styles,
+    ncols = EXAMPLES_PER_STYLE,
+    figsize = (2.2*EXAMPLES_PER_STYLE, 2.3*n_styles)
+)
+for row in range(0, n_styles):
+    examples_of_style = examples[STYLES[row]]
+    for column in range(0, EXAMPLES_PER_STYLE):
+        axis = axes[row, column]
+        axis.set_axis_off()
+        if(column < len(examples_of_style)):
+            example = examples_of_style.iloc[column]
+            axis.imshow(np.array(Image.open(example["image_path"])))
+            axis.set_title(f"{count_with_noun(int(example['dwellings']), 'dwelling')}, {round(example['height_meters'], 1)} m", fontsize = 8)
+    axes[row, 0].text(
+        x = -0.08,
+        y = 0.5,
+        s = STYLES[row],
+        transform = axes[row, 0].transAxes,
+        rotation = 90,
+        ha = "right",
+        va = "center",
+        fontsize = 9
+    )
+plt.tight_layout()
+plt.show()
+```
+
+The title of each photo is the number of dwellings of the house and its height.
